@@ -288,7 +288,7 @@ export function LoginScreen({ mosqueName, icon, motion, locale, onLocale, onEnte
 
   return <div className="login-screen">
     <section className="login-hero" aria-label={t('login.welcome')}>
-      <img className="login-photo" src="/login-hero.jpg" alt="" />
+      <img className="login-photo" src="./login-hero.jpg" alt="" />
       <div className="login-scrim" aria-hidden="true" />
       <img className="login-seal" src={icon} alt="" />
       <div className="login-copy">

@@ -8,3 +8,4 @@ release/
 .env
 .env.local
 landing/.env.local
+landing/downloads/

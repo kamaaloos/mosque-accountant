@@ -214,7 +214,7 @@ function imageValue(value: unknown) {
   return value.length <= 350_000 ? value : '';
 }
 
-export const APP_ICON = '/app-icon.png';
+export const APP_ICON = './app-icon.png';
 
 function applyIcon(icon: string) {
   const existing = document.querySelector<HTMLLinkElement>('link[data-app-icon]');
