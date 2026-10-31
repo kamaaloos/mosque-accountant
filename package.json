@@ -1,0 +1,32 @@
+{
+  "name": "mosque-accountant",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Mosque bookkeeping desktop app built with Electron, React, and Fluent UI",
+  "main": "dist-electron/main.js",
+  "scripts": {
+    "dev": "tsc -p electron/tsconfig.json && concurrently -k \"vite\" \"wait-on http://localhost:5173 && electron .\"",
+    "support": "tsc -p electron/tsconfig.json && concurrently -k \"vite\" \"wait-on http://localhost:5173 && electron . --support\"",
+    "build": "tsc -b && vite build && tsc -p electron/tsconfig.json",
+    "start": "tsc -p electron/tsconfig.json && electron .",
+    "start:support": "tsc -p electron/tsconfig.json && electron . --support"
+  },
+  "dependencies": {
+    "@fluentui/react-components": "^9.68.0",
+    "@fluentui/react-icons": "^2.0.300",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^33.2.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "concurrently": "^9.1.2",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5",
+    "wait-on": "^8.0.1"
+  }
+}
