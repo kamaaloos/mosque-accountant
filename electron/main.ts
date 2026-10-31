@@ -1,13 +1,16 @@
 import { app, BrowserWindow, Menu, ipcMain, nativeImage, screen, type Rectangle } from 'electron';
-import { promises as fs } from 'node:fs';
+import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
 function appIconPath() {
-  return app.isPackaged
-    ? path.join(__dirname, '../dist/app-icon.png')
-    : path.join(app.getAppPath(), 'public', 'app-icon.png');
+  if (app.isPackaged) {
+    const fromResources = path.join(process.resourcesPath, 'app-icon.png');
+    const fromDist = path.join(__dirname, '../dist/app-icon.png');
+    return existsSync(fromResources) ? fromResources : fromDist;
+  }
+  return path.join(app.getAppPath(), 'public', 'app-icon.png');
 }
 
 function defaultWindowIcon() {

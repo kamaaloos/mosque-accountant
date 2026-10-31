@@ -31,6 +31,38 @@ npm run build
 npm start
 ```
 
+## Landing page
+
+Marketing site (English, Arabic, Somali):
+
+```bash
+cd landing
+npx --yes serve -l 4173 .
+```
+
+Open [http://localhost:4173](http://localhost:4173). After `npm run ship`, copy the installer into `landing/downloads/` so the Download buttons work. Deploy the `landing` folder to Vercel when you are ready; put the Blob URL in `landing/download-config.json`.
+
+## Ship (Windows installer)
+
+Build the app folder, then the MayleSoft customer installer:
+
+```bash
+npm run ship
+```
+
+Or step by step:
+
+```bash
+npm run pack:win
+cd MayleSoft-Installer
+npm install
+npm run dist
+```
+
+Customer file: `MayleSoft-Installer/dist/MayleSoft-MosqueAccountant-Installer-1.0.0.exe`
+
+That installer copies Mosque Accountant into the chosen folder and can add Desktop and Start Menu shortcuts. Keep support on your computer with `npm run support`. Do not put `--support` in the customer build.
+
 ## Sign-in
 
 The first sign-in creates the admin for this computer. The app shows an Install ID and a recovery key once, and saves both in the Documents folder as `Mosque-Accountant-recovery.txt`. The screen shows the full path. Email both to kamaaloos@gmail.com before continuing. Support stores them on the developer computer. The recovery key is not shown again. If that file is missing, the next admin sign-in creates a new key and saves it again.
