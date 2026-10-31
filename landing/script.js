@@ -1,5 +1,8 @@
 (() => {
   const LOCAL_INSTALLER_PATH = 'downloads/MayleSoft-MosqueAccountant-Installer-1.0.0.exe';
+  const DEFAULT_BLOB_URL =
+    'https://ndlusjtskjlzjn0c.public.blob.vercel-storage.com/downloads/mosque-accountant/MayleSoft-MosqueAccountant-Installer-1.0.0.exe';
+  const DEFAULT_BLOB_DOWNLOAD = `${DEFAULT_BLOB_URL}?download=1`;
   const DEFAULT_NAME = 'MayleSoft-MosqueAccountant-Installer-1.0.0.exe';
   const DEFAULT_VERSION = '1.0.0';
 
@@ -15,8 +18,8 @@
   let installer = {
     version: DEFAULT_VERSION,
     fileName: DEFAULT_NAME,
-    href: LOCAL_INSTALLER_PATH,
-    viaBlob: false
+    href: DEFAULT_BLOB_DOWNLOAD,
+    viaBlob: true
   };
 
   const i18n = () => window.MOSQUE_I18N;
@@ -70,7 +73,8 @@
           viaBlob: /blob\.vercel-storage\.com/i.test(remote)
         };
       }
-    } catch (_err) { /* keep local */ }
+      // Empty url/downloadUrl on an old deploy: keep the Blob default so the button stays active.
+    } catch (_err) { /* keep Blob default */ }
   };
 
   const verifyInstaller = async () => {
@@ -81,11 +85,17 @@
       node.textContent = installer.fileName;
     });
 
+    // Blob CDN links stay clickable even if HEAD fails or the page is opened as a file.
     if (installer.viaBlob) {
       applyDownloadLinks(true);
       setStatus(tr('statusBlobOk', { file: installer.fileName, size: '' }), 'is-ok');
+      if (location.protocol === 'file:') {
+        setStatus(tr('statusBlobOk', { file: installer.fileName, size: '' }), 'is-ok');
+        return;
+      }
       try {
-        const head = await fetch(installer.href, { method: 'HEAD', mode: 'cors' });
+        const probe = (installer.href || '').split('?')[0] || installer.href;
+        const head = await fetch(probe, { method: 'HEAD', mode: 'cors' });
         if (!head.ok) setStatus(tr('statusBlobWarn'), 'is-warn');
         else {
           const size = formatSize(Number(head.headers.get('content-length')));

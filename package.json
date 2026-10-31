@@ -12,7 +12,8 @@
     "start": "tsc -p electron/tsconfig.json && electron .",
     "start:support": "tsc -p electron/tsconfig.json && electron . --support",
     "pack:win": "npm run build && electron-builder --win dir",
-    "ship": "npm run pack:win && npm --prefix MayleSoft-Installer run dist"
+    "ship": "npm run pack:win && npm --prefix MayleSoft-Installer run dist",
+    "upload:installer": "node scripts/upload_installer_blob.js"
   },
   "build": {
     "appId": "com.maylesoft.mosqueaccountant",
@@ -44,25 +45,25 @@
       ],
       "icon": "build/icon.ico"
     },
-    "asar": true
+    "asar": true,
+    "npmRebuild": false
   },
-  "dependencies": {
+  "dependencies": {},
+  "devDependencies": {
     "@fluentui/react-components": "^9.68.0",
     "@fluentui/react-icons": "^2.0.300",
-    "@vitejs/plugin-react": "^4.3.4",
-    "electron": "^33.2.1",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "xlsx": "^0.18.5"
-  },
-  "devDependencies": {
     "@types/node": "^22.10.2",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.2",
+    "electron": "^33.2.1",
     "electron-builder": "^25.1.8",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
     "typescript": "^5.7.2",
     "vite": "^6.0.5",
-    "wait-on": "^8.0.1"
+    "wait-on": "^8.0.1",
+    "xlsx": "^0.18.5"
   }
 }

@@ -40,7 +40,15 @@ cd landing
 npx --yes serve -l 4173 .
 ```
 
-Open [http://localhost:4173](http://localhost:4173). After `npm run ship`, copy the installer into `landing/downloads/` so the Download buttons work. Deploy the `landing` folder to Vercel when you are ready; put the Blob URL in `landing/download-config.json`.
+Open [http://localhost:4173](http://localhost:4173). After `npm run ship`, upload the installer to the shared MayleSoft Blob store (product folder `downloads/mosque-accountant/`, so it does not overwrite NGO Fundraising):
+
+```bash
+# .env.local with BLOB_READ_WRITE_TOKEN (see .env.example)
+npm install
+npm run upload:installer
+```
+
+That writes `landing/download-config.json`. Deploy the `landing` folder to Vercel when you are ready.
 
 ## Ship (Windows installer)
 
