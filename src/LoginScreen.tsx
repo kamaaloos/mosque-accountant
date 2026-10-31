@@ -5,6 +5,7 @@ import { LicensePanel } from './LicensePanel';
 import { daysLeft, readInstall, trialSpan } from './license';
 import { recoveryFileExists, saveRecoveryFile } from './recoveryFile';
 import { hashSecret, makeRecoveryCode, normalizeRecoveryCode, passwordSecret, readRecoveryHash, verifySecret, writeRecoveryHash } from './vault';
+import loginHeroUrl from './assets/login-hero.jpg';
 
 const USERS_KEY = 'mosque-accountant-users';
 const LEGACY_KEY = 'mosque-accountant-login';
@@ -288,7 +289,7 @@ export function LoginScreen({ mosqueName, icon, motion, locale, onLocale, onEnte
 
   return <div className="login-screen">
     <section className="login-hero" aria-label={t('login.welcome')}>
-      <img className="login-photo" src="./login-hero.jpg" alt="" />
+      <img className="login-photo" src={loginHeroUrl} alt="" />
       <div className="login-scrim" aria-hidden="true" />
       <img className="login-seal" src={icon} alt="" />
       <div className="login-copy">

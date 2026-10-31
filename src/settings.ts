@@ -1,5 +1,6 @@
 import { webLightTheme } from '@fluentui/react-components';
 import { isLocale, phrase, type Locale } from './i18n';
+import appIconUrl from './assets/app-icon.png';
 
 declare global {
   interface Window {
@@ -214,7 +215,7 @@ function imageValue(value: unknown) {
   return value.length <= 350_000 ? value : '';
 }
 
-export const APP_ICON = './app-icon.png';
+export const APP_ICON = appIconUrl;
 
 function applyIcon(icon: string) {
   const existing = document.querySelector<HTMLLinkElement>('link[data-app-icon]');
