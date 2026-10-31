@@ -43,7 +43,16 @@ function ensureDir(p) {
 
 function looksLikeInstall(dir) {
   if (!dir || !fs.existsSync(dir)) return false;
-  return fs.existsSync(path.join(dir, APP_EXE));
+  try {
+    const st = fs.statSync(dir);
+    if (!st.isDirectory()) return false;
+    if (fs.existsSync(path.join(dir, APP_EXE))) return true;
+    // Partial / broken installs (e.g. failed mid-copy) still need wiping.
+    if (fs.existsSync(path.join(dir, 'resources'))) return true;
+    return fs.readdirSync(dir).length > 0;
+  } catch (_) {
+    return false;
+  }
 }
 
 function knownInstallDirs() {
@@ -57,9 +66,15 @@ function removeFileQuiet(filePath) {
 }
 
 function removeDirQuiet(dir) {
+  const previousNoAsar = process.noAsar;
+  process.noAsar = true;
   try {
-    if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true });
+    if (!fs.existsSync(dir)) return;
+    fs.rmSync(dir, { recursive: true, force: true });
   } catch (_) { /* ignore */ }
+  finally {
+    process.noAsar = previousNoAsar;
+  }
 }
 
 function removeShortcuts() {
@@ -87,15 +102,25 @@ function killRunningApp() {
 
 async function uninstallExisting(installDir) {
   const targets = new Set();
-  if (looksLikeInstall(installDir)) targets.add(path.resolve(installDir));
+  const chosen = (installDir || '').trim();
+  if (chosen && fs.existsSync(chosen) && looksLikeInstall(chosen)) {
+    targets.add(path.resolve(chosen));
+  }
   for (const dir of knownInstallDirs()) {
     if (looksLikeInstall(dir)) targets.add(path.resolve(dir));
+  }
+  // Always clear the chosen destination if it already exists as a folder,
+  // so upgrades and failed partial installs do not need a manual delete.
+  if (chosen && fs.existsSync(chosen)) {
+    try {
+      if (fs.statSync(chosen).isDirectory()) targets.add(path.resolve(chosen));
+    } catch (_) { /* ignore */ }
   }
   if (!targets.size) return { removed: [] };
 
   sendProgress({ percent: 3, message: 'Closing running Mosque Accountant…', file: '', copiedFiles: 0, totalFiles: 0 });
   await killRunningApp();
-  await new Promise((r) => setTimeout(r, 400));
+  await new Promise((r) => setTimeout(r, 600));
 
   const removed = [];
   for (const dir of targets) {
@@ -103,6 +128,13 @@ async function uninstallExisting(installDir) {
     sendProgress({ percent: 6, message: 'Removing previous version…', file: dir, copiedFiles: 0, totalFiles: 0 });
     removeShortcuts();
     removeDirQuiet(dir);
+    if (fs.existsSync(dir)) {
+      await new Promise((r) => setTimeout(r, 400));
+      removeDirQuiet(dir);
+    }
+    if (fs.existsSync(dir)) {
+      throw new Error(`Could not remove old install at ${dir}. Close Mosque Accountant and try again.`);
+    }
     removed.push(dir);
   }
   removeShortcuts();
@@ -135,70 +167,78 @@ function createWindowsShortcut({ shortcutPath, target, workingDir, description }
 
 async function installApp({ installDir, desktopShortcut, startMenuShortcut }) {
   installAborted = false;
-  const source = payloadRoot();
-  const exeSource = path.join(source, APP_EXE);
-  if (!fs.existsSync(exeSource)) {
-    throw new Error(`Application payload missing (${APP_EXE}). Run npm run pack:win in the app folder first.`);
+  // Electron intercepts paths that contain "app.asar" and treats them as archives.
+  // The payload includes resources/app.asar — copy it as a normal file.
+  const previousNoAsar = process.noAsar;
+  process.noAsar = true;
+  try {
+    const source = payloadRoot();
+    const exeSource = path.join(source, APP_EXE);
+    if (!fs.existsSync(exeSource)) {
+      throw new Error(`Application payload missing (${APP_EXE}). Run npm run pack:win in the app folder first.`);
+    }
+
+    const files = walkFiles(source);
+    if (!files.length) throw new Error('Payload folder is empty.');
+    const totalBytes = files.reduce((n, f) => n + f.size, 0) || 1;
+    let copiedBytes = 0;
+    let copiedFiles = 0;
+
+    sendProgress({ percent: 1, message: 'Checking for previous installation…', file: '', copiedFiles: 0, totalFiles: files.length });
+    const prior = await uninstallExisting(installDir);
+    if (prior.removed.length) {
+      sendProgress({ percent: 10, message: `Removed previous install (${prior.removed.length})`, file: prior.removed[0], copiedFiles: 0, totalFiles: files.length });
+    }
+
+    ensureDir(installDir);
+    sendProgress({ percent: prior.removed.length ? 12 : 0, message: 'Preparing files…', file: '', copiedFiles: 0, totalFiles: files.length });
+
+    for (const file of files) {
+      if (installAborted) throw new Error('Installation cancelled.');
+      const dest = path.join(installDir, file.rel);
+      ensureDir(path.dirname(dest));
+      fs.copyFileSync(file.abs, dest);
+      copiedBytes += file.size;
+      copiedFiles += 1;
+      const copyPct = Math.round((copiedBytes / totalBytes) * 87);
+      const percent = Math.min(99, 12 + copyPct);
+      sendProgress({
+        percent,
+        message: `Copying ${copiedFiles} / ${files.length} files`,
+        file: file.rel.replace(/\\/g, '/'),
+        copiedFiles,
+        totalFiles: files.length
+      });
+      await new Promise((r) => setImmediate(r));
+    }
+
+    const target = path.join(installDir, APP_EXE);
+
+    if (desktopShortcut) {
+      sendProgress({ percent: 99, message: 'Creating desktop shortcut…', file: '', copiedFiles, totalFiles: files.length });
+      await createWindowsShortcut({
+        shortcutPath: path.join(os.homedir(), 'Desktop', `${APP_DISPLAY_NAME}.lnk`),
+        target,
+        workingDir: installDir
+      });
+    }
+
+    if (startMenuShortcut) {
+      sendProgress({ percent: 99, message: 'Creating Start Menu shortcut…', file: '', copiedFiles, totalFiles: files.length });
+      const programs = path.join(os.homedir(), 'AppData', 'Roaming', 'Microsoft', 'Windows', 'Start Menu', 'Programs', PUBLISHER);
+      ensureDir(programs);
+      await createWindowsShortcut({
+        shortcutPath: path.join(programs, `${APP_DISPLAY_NAME}.lnk`),
+        target,
+        workingDir: installDir
+      });
+    }
+
+    sendProgress({ percent: 100, message: 'Installation complete.', file: '', copiedFiles: files.length, totalFiles: files.length });
+    return { installDir, exePath: target };
+  } finally {
+    process.noAsar = previousNoAsar;
   }
-
-  const files = walkFiles(source);
-  if (!files.length) throw new Error('Payload folder is empty.');
-  const totalBytes = files.reduce((n, f) => n + f.size, 0) || 1;
-  let copiedBytes = 0;
-  let copiedFiles = 0;
-
-  sendProgress({ percent: 1, message: 'Checking for previous installation…', file: '', copiedFiles: 0, totalFiles: files.length });
-  const prior = await uninstallExisting(installDir);
-  if (prior.removed.length) {
-    sendProgress({ percent: 10, message: `Removed previous install (${prior.removed.length})`, file: prior.removed[0], copiedFiles: 0, totalFiles: files.length });
-  }
-
-  ensureDir(installDir);
-  sendProgress({ percent: prior.removed.length ? 12 : 0, message: 'Preparing files…', file: '', copiedFiles: 0, totalFiles: files.length });
-
-  for (const file of files) {
-    if (installAborted) throw new Error('Installation cancelled.');
-    const dest = path.join(installDir, file.rel);
-    ensureDir(path.dirname(dest));
-    fs.copyFileSync(file.abs, dest);
-    copiedBytes += file.size;
-    copiedFiles += 1;
-    const copyPct = Math.round((copiedBytes / totalBytes) * 87);
-    const percent = Math.min(99, 12 + copyPct);
-    sendProgress({
-      percent,
-      message: `Copying ${copiedFiles} / ${files.length} files`,
-      file: file.rel.replace(/\\/g, '/'),
-      copiedFiles,
-      totalFiles: files.length
-    });
-    await new Promise((r) => setImmediate(r));
-  }
-
-  const target = path.join(installDir, APP_EXE);
-
-  if (desktopShortcut) {
-    sendProgress({ percent: 99, message: 'Creating desktop shortcut…', file: '', copiedFiles, totalFiles: files.length });
-    await createWindowsShortcut({
-      shortcutPath: path.join(os.homedir(), 'Desktop', `${APP_DISPLAY_NAME}.lnk`),
-      target,
-      workingDir: installDir
-    });
-  }
-
-  if (startMenuShortcut) {
-    sendProgress({ percent: 99, message: 'Creating Start Menu shortcut…', file: '', copiedFiles, totalFiles: files.length });
-    const programs = path.join(os.homedir(), 'AppData', 'Roaming', 'Microsoft', 'Windows', 'Start Menu', 'Programs', PUBLISHER);
-    ensureDir(programs);
-    await createWindowsShortcut({
-      shortcutPath: path.join(programs, `${APP_DISPLAY_NAME}.lnk`),
-      target,
-      workingDir: installDir
-    });
-  }
-
-  sendProgress({ percent: 100, message: 'Installation complete.', file: '', copiedFiles: files.length, totalFiles: files.length });
-  return { installDir, exePath: target };
 }
 
 app.whenReady().then(() => {

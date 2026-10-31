@@ -117,15 +117,6 @@ async function init() {
     if (!installDir) return;
 
     const info = await window.mayle.checkInstall(installDir);
-    if (info.alreadyInstalled) {
-      const ok = window.confirm(
-        'Mosque Accountant is already installed.\n\n' +
-          'The existing install will be removed, then this version will be installed.\n\n' +
-          'Continue?'
-      );
-      if (!ok) return;
-    }
-
     show('installing', 2);
     setProgress(0, info.alreadyInstalled ? 'Removing previous version…' : 'Preparing files…', '');
     try {
