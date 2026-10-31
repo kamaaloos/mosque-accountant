@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { digits, formatDate, useI18n } from './i18n';
-import { daysLeft, readInstall, redeemExtension, trialSpan } from './license';
+import { daysLeft, readInstall, redeemExtension, trialSpan, type InstallRecord } from './license';
 
 export function LicensePanel({ embedded, blocking, onClose, onChanged }: { embedded?: boolean; blocking?: boolean; onClose?: () => void; onChanged: (record: InstallRecord) => void }) {
   const { locale, t } = useI18n();

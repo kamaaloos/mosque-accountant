@@ -1,0 +1,8 @@
+{
+  "name": "mosque-accountant-landing",
+  "private": true,
+  "description": "Static landing page for Mosque Accountant (Vercel). Desktop app is not deployed here.",
+  "scripts": {
+    "start": "npx --yes serve -l 4173 ."
+  }
+}

@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mosque Accountant | MayleSoft</title>
+    <meta
+      name="description"
+      content="Mosque Accountant by MayleSoft — ledger, funds, and reports for one mosque on one Windows PC. Data stays on your computer."
+    />
+    <meta name="theme-color" content="#0f2e26" />
+    <meta property="og:title" content="Mosque Accountant by MayleSoft" />
+    <meta
+      property="og:description"
+      content="Desktop bookkeeping for a mosque. Local data. MayleSoft installer for Windows."
+    />
+    <meta property="og:type" content="website" />
+    <link rel="icon" href="assets/app-icon.png" type="image/png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,650;9..144,700&family=Noto+Naskh+Arabic:wght@500;600;700&family=Outfit:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+    <script>
+      document.documentElement.classList.add("js");
+    </script>
+    <noscript>
+      <style>
+        .reveal { opacity: 1 !important; transform: none !important; }
+        .hero-media img { transform: scale(1.12) !important; animation: none !important; filter: none !important; }
+        .hero-glow, .hero-veil { animation: none !important; }
+      </style>
+    </noscript>
+  </head>
+  <body>
+    <a class="skip-link" href="#main" data-i18n="skip">Skip to content</a>
+
+    <header class="site-header">
+      <div class="wrap header-inner">
+        <a class="header-brand" href="#top" data-i18n-aria="brandHome" aria-label="Mosque Accountant home">
+          <img src="assets/app-icon.png" alt="" width="36" height="36" />
+          <span data-i18n="brand">Mosque Accountant</span>
+        </a>
+        <nav id="site-nav" class="site-nav" data-i18n-aria="navPrimary" aria-label="Primary">
+          <ul class="nav-list">
+            <li><a href="#features" data-i18n="navFeatures">Features</a></li>
+            <li><a href="#download" data-i18n="navDownload">Download</a></li>
+            <li><a href="mailto:kamaaloos@gmail.com" data-i18n="navSupport">Support</a></li>
+            <li><a class="nav-cta" href="#download" data-i18n="navCta">Get the app</a></li>
+          </ul>
+        </nav>
+        <div class="header-tools">
+          <div class="lang-switch" role="group" data-i18n-aria="langLabel" aria-label="Language">
+            <button type="button" class="lang-btn" data-lang="en" aria-pressed="true">EN</button>
+            <button type="button" class="lang-btn" data-lang="ar" aria-pressed="false">ع</button>
+            <button type="button" class="lang-btn" data-lang="so" aria-pressed="false">SO</button>
+          </div>
+          <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav" data-i18n-aria="openMenu" aria-label="Open menu">
+            <span class="nav-toggle-bars" aria-hidden="true"></span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero" id="top" data-i18n-aria="heroIntro" aria-label="Introduction">
+        <div class="hero-media" aria-hidden="true">
+          <img src="assets/hero.jpg" alt="" class="hero-image" />
+        </div>
+        <div class="hero-glow" aria-hidden="true"></div>
+        <div class="hero-veil" aria-hidden="true"></div>
+        <div class="wrap hero-content">
+          <p class="brand-mark" data-i18n="brand">Mosque Accountant</p>
+          <h1 class="hero-slogan">
+            <span class="slogan-sr"></span>
+            <span class="slogan-viewport" aria-hidden="true">
+              <span class="slogan-line is-current">Every gift, held in trust.</span>
+            </span>
+          </h1>
+          <p class="lede" data-i18n="lede">
+            Ledger, funds, and printable reports for one mosque on one Windows computer. Built by MayleSoft.
+          </p>
+          <div class="cta-row">
+            <a class="btn-primary" data-download-link data-i18n="downloadWindows" href="downloads/MayleSoft-MosqueAccountant-Installer-1.0.0.exe" download>
+              Download for Windows
+            </a>
+            <span class="cta-meta" data-download-meta>
+              Windows 10 / 11 · MayleSoft Installer 1.0.0 · 30-day trial
+            </span>
+          </div>
+        </div>
+      </section>
+
+      <section class="preview" data-i18n-aria="previewLabel" aria-label="Product preview">
+        <div class="wrap">
+          <div class="ledger-mock reveal" role="img" data-i18n-aria="mockAria" aria-label="Illustrative ledger preview">
+            <div class="mock-rail">
+              <span data-i18n="mockRail">Finance</span>
+              <strong data-i18n="mockOverview">Overview</strong>
+              <em data-i18n="mockTx">Transactions</em>
+              <em data-i18n="mockFunds">Funds</em>
+              <em data-i18n="mockReports">Reports</em>
+            </div>
+            <div class="mock-main">
+              <p class="mock-kicker" data-i18n="mockKicker">Welcome</p>
+              <h2 data-i18n="mockHeading">Financial overview</h2>
+              <div class="mock-metrics">
+                <div>
+                  <small data-i18n="mockIncome">Total income</small>
+                  <strong data-count="4280">0</strong>
+                </div>
+                <div>
+                  <small data-i18n="mockExpense">Total expenses</small>
+                  <strong data-count="1864">0</strong>
+                </div>
+                <div>
+                  <small data-i18n="mockBalance">Net balance</small>
+                  <strong data-count="2416">0</strong>
+                </div>
+              </div>
+              <p class="mock-note" data-i18n="mockNote">Illustrative figures · Not actual data</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="features" id="features" aria-labelledby="features-title">
+        <div class="wrap">
+          <div class="section-heading">
+            <h2 id="features-title" data-i18n="featuresTitle">Books that stay with the mosque.</h2>
+            <p data-i18n="featuresLede">
+              One computer. Clear funds. A trail of who saved each entry.
+            </p>
+          </div>
+          <div class="feature-list">
+            <article class="feature reveal">
+              <span aria-hidden="true">01</span>
+              <h3 data-i18n="feature1Title">Ledger and funds</h3>
+              <p data-i18n="feature1Body">
+                Record income and expenses across General, Zakat, Community, Building, and any fund you add.
+              </p>
+            </article>
+            <article class="feature reveal">
+              <span aria-hidden="true">02</span>
+              <h3 data-i18n="feature2Title">Reports you can print</h3>
+              <p data-i18n="feature2Body">
+                Period and fund charts with hover detail, then open a printable page when you need a clear copy.
+              </p>
+            </article>
+            <article class="feature reveal">
+              <span aria-hidden="true">03</span>
+              <h3 data-i18n="feature3Title">Backup and people</h3>
+              <p data-i18n="feature3Body">
+                Admin backup of the books, funds, people, and settings. Sign-in records who saved or updated each row.
+              </p>
+            </article>
+            <article class="feature reveal">
+              <span aria-hidden="true">04</span>
+              <h3 data-i18n="feature4Title">English, Arabic, Somali</h3>
+              <p data-i18n="feature4Body">
+                Switch the whole workspace language. Arabic uses a right-to-left layout.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="download" id="download" aria-labelledby="download-title">
+        <div class="wrap">
+          <div class="download-panel reveal">
+            <div class="download-copy">
+              <h2 id="download-title" data-i18n="downloadTitle">Install on this mosque’s computer.</h2>
+              <p data-i18n="downloadBody">
+                Use the MayleSoft installer for Windows. The books stay on that PC. Use Backup in Settings to keep a private copy elsewhere.
+              </p>
+              <p class="download-note" data-i18n="downloadNote">
+                A 30-day trial starts automatically. Email kamaaloos@gmail.com with your Install ID for an extension or a forgotten admin password.
+              </p>
+              <p class="download-status" data-download-status role="status" aria-live="polite" data-i18n="downloadChecking">
+                Checking installer availability…
+              </p>
+            </div>
+            <div class="download-actions">
+              <a class="btn-primary btn-on-dark" data-download-link data-i18n="downloadInstaller" href="downloads/MayleSoft-MosqueAccountant-Installer-1.0.0.exe" download>
+                Download installer
+              </a>
+              <p class="download-file">
+                <span data-i18n="downloadExpected">Expected file:</span>
+                <code>MayleSoft-MosqueAccountant-Installer-1.0.0.exe</code>
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap footer-inner">
+        <p>© 2026 MayleSoft · Mosque Accountant · Developed by eng. Hasan Kamaal</p>
+        <p>
+          <span data-i18n="footerHelp">Need help?</span>
+          <a href="mailto:kamaaloos@gmail.com">kamaaloos@gmail.com</a>
+        </p>
+      </div>
+    </footer>
+
+    <script src="i18n.js"></script>
+    <script src="script.js"></script>
+  </body>
+</html>

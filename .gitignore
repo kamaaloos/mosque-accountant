@@ -4,6 +4,4 @@ dist-electron/
 release/
 *.log
 .DS_Store
-src/SupportDesk.tsx
-src/supportRegistry.ts
 *support-registry*.json
