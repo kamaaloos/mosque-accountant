@@ -85,14 +85,13 @@
       node.textContent = installer.fileName;
     });
 
-    // Blob CDN links stay clickable even if HEAD fails or the page is opened as a file.
-    if (installer.viaBlob) {
+    const remoteHref = /^https?:\/\//i.test(installer.href || '');
+    // Remote/Blob links stay clickable even if HEAD fails or the page is opened as a file.
+    if (installer.viaBlob || remoteHref) {
+      installer.viaBlob = installer.viaBlob || /blob\.vercel-storage\.com/i.test(installer.href);
       applyDownloadLinks(true);
       setStatus(tr('statusBlobOk', { file: installer.fileName, size: '' }), 'is-ok');
-      if (location.protocol === 'file:') {
-        setStatus(tr('statusBlobOk', { file: installer.fileName, size: '' }), 'is-ok');
-        return;
-      }
+      if (location.protocol === 'file:') return;
       try {
         const probe = (installer.href || '').split('?')[0] || installer.href;
         const head = await fetch(probe, { method: 'HEAD', mode: 'cors' });
@@ -237,6 +236,10 @@
   window.addEventListener('scroll', onScroll, { passive: true });
   onScroll();
   startSlogans(false);
+
+  // Blob default: keep CTAs active while config/HEAD checks run (and if cache is stale).
+  applyDownloadLinks(true);
+  setStatus(tr('statusBlobOk', { file: installer.fileName, size: '' }), 'is-ok');
 
   void (async () => {
     await loadDownloadConfig();
