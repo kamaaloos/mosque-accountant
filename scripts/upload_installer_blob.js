@@ -130,12 +130,61 @@ async function main() {
     console.log(`Copied to landing/downloads/${fileName}`);
   }
 
+  syncLandingFallbacks(root, {
+    version,
+    fileName,
+    blobUrl: blob.url,
+    downloadUrl,
+  });
+
   console.log("Uploaded.");
   console.log(`  Product:      ${productSlug}`);
   console.log(`  Blob path:    ${blobKey}`);
   console.log(`  Public URL:   ${blob.url}`);
   console.log(`  Download URL: ${downloadUrl}`);
   console.log(`  Config:       landing/download-config.json`);
+  console.log("  Note: redeploy the landing folder so the site shows this version.");
+}
+
+function syncLandingFallbacks(root, { version, fileName, blobUrl, downloadUrl }) {
+  const scriptPath = path.join(root, "landing", "script.js");
+  const htmlPath = path.join(root, "landing", "index.html");
+  const installerRe = /MayleSoft-MosqueAccountant-Installer-\d+\.\d+\.\d+\.exe/g;
+  const versionMetaRe = /(MayleSoft Installer )\d+\.\d+\.\d+/g;
+
+  if (fs.existsSync(scriptPath)) {
+    let script = fs.readFileSync(scriptPath, "utf8");
+    script = script
+      .replace(
+        /const LOCAL_INSTALLER_PATH = 'downloads\/[^']+';/,
+        `const LOCAL_INSTALLER_PATH = 'downloads/${fileName}';`
+      )
+      .replace(
+        /const DEFAULT_BLOB_URL =\s*'[^']+';/,
+        `const DEFAULT_BLOB_URL =\n    '${blobUrl}';`
+      )
+      .replace(
+        /const DEFAULT_NAME = '[^']+';/,
+        `const DEFAULT_NAME = '${fileName}';`
+      )
+      .replace(
+        /const DEFAULT_VERSION = '[^']+';/,
+        `const DEFAULT_VERSION = '${version}';`
+      );
+    fs.writeFileSync(scriptPath, script, "utf8");
+  }
+
+  if (fs.existsSync(htmlPath)) {
+    let html = fs.readFileSync(htmlPath, "utf8");
+    html = html
+      .replace(installerRe, fileName)
+      .replace(
+        /https:\/\/[^"']+MayleSoft-MosqueAccountant-Installer-\d+\.\d+\.\d+\.exe(?:\?download=1)?/g,
+        downloadUrl
+      )
+      .replace(versionMetaRe, `$1${version}`);
+    fs.writeFileSync(htmlPath, html, "utf8");
+  }
 }
 
 main().catch((err) => {

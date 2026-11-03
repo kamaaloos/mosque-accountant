@@ -1,10 +1,10 @@
 (() => {
-  const LOCAL_INSTALLER_PATH = 'downloads/MayleSoft-MosqueAccountant-Installer-1.0.0.exe';
+  const LOCAL_INSTALLER_PATH = 'downloads/MayleSoft-MosqueAccountant-Installer-1.0.1.exe';
   const DEFAULT_BLOB_URL =
-    'https://ndlusjtskjlzjn0c.public.blob.vercel-storage.com/downloads/mosque-accountant/MayleSoft-MosqueAccountant-Installer-1.0.0.exe';
+    'https://ndlusjtskjlzjn0c.public.blob.vercel-storage.com/downloads/mosque-accountant/MayleSoft-MosqueAccountant-Installer-1.0.1.exe';
   const DEFAULT_BLOB_DOWNLOAD = `${DEFAULT_BLOB_URL}?download=1`;
-  const DEFAULT_NAME = 'MayleSoft-MosqueAccountant-Installer-1.0.0.exe';
-  const DEFAULT_VERSION = '1.0.0';
+  const DEFAULT_NAME = 'MayleSoft-MosqueAccountant-Installer-1.0.1.exe';
+  const DEFAULT_VERSION = '1.0.1';
 
   const header = document.querySelector('.site-header');
   const nav = document.querySelector('#site-nav');
