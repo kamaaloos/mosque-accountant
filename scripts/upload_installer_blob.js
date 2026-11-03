@@ -2,14 +2,12 @@
  * Upload Mosque Accountant installer to the shared MayleSoft Vercel Blob store.
  *
  * Blob path (does not collide with NGO Fundraising):
- *   downloads/mosque-accountant/MayleSoft-MosqueAccountant-Installer-1.0.0.exe
+ *   downloads/mosque-accountant/MayleSoft-MosqueAccountant-Installer-<version>.exe
  *
  * Prerequisites:
  * 1. Same MayleSoft Blob store token as other MayleSoft apps.
  * 2. Copy BLOB_READ_WRITE_TOKEN into .env.local at the repo root (never commit).
- * 3. Installer at:
- *      landing/downloads/MayleSoft-MosqueAccountant-Installer-1.0.0.exe
- *    (or MayleSoft-Installer/dist/… — script checks both)
+ * 3. Installer from npm run ship (version comes from MayleSoft-Installer/package.json).
  *
  * Usage (from repo root):
  *   npm run upload:installer
@@ -56,7 +54,18 @@ async function main() {
     process.exit(1);
   }
 
-  const version = process.env.INSTALLER_VERSION || "1.0.0";
+  const installerPkg = JSON.parse(
+    fs.readFileSync(
+      path.join(root, "MayleSoft-Installer", "package.json"),
+      "utf8"
+    )
+  );
+  const version =
+    process.env.INSTALLER_VERSION || String(installerPkg.version || "").trim();
+  if (!version) {
+    console.error("Could not read installer version from MayleSoft-Installer/package.json");
+    process.exit(1);
+  }
   const productSlug =
     (process.env.BLOB_PRODUCT_SLUG || "mosque-accountant").trim();
   const fileName =

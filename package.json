@@ -12,7 +12,8 @@
     "start": "tsc -p electron/tsconfig.json && electron .",
     "start:support": "tsc -p electron/tsconfig.json && electron . --support",
     "pack:win": "npm run build && electron-builder --win dir",
-    "ship": "npm run pack:win && npm --prefix MayleSoft-Installer run dist",
+    "bump:version": "node scripts/bump-version.js",
+    "ship": "npm run bump:version && npm run pack:win && npm --prefix MayleSoft-Installer run dist",
     "upload:installer": "node scripts/upload_installer_blob.js"
   },
   "build": {

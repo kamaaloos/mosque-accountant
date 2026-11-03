@@ -201,8 +201,8 @@ footer.status-bar{flex:0 0 32px;display:flex;align-items:center;justify-content:
 .status-save{display:flex;align-items:center;gap:8px}
 .login-screen{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(360px,.85fr);overflow:hidden}
 .login-hero{position:relative;display:flex;flex-direction:column;justify-content:flex-end;padding:42px 52px 46px;color:#f6f1e6;background:#071612;overflow:hidden}
-.login-photo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 42%}
-.login-scrim{position:absolute;inset:0;background:linear-gradient(180deg,rgba(7,18,14,.28) 0%,rgba(7,18,14,.05) 38%,rgba(7,18,14,.78) 100%)}
+.login-photo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:52% 40%;filter:brightness(.94) contrast(1.06) saturate(1.04)}
+.login-scrim{position:absolute;inset:0;background:linear-gradient(180deg,rgba(7,18,14,.34) 0%,rgba(7,18,14,.08) 36%,rgba(7,18,14,.82) 100%),linear-gradient(90deg,rgba(7,18,14,.22),transparent 55%)}
 .login-seal{position:absolute;z-index:2;width:84px;height:84px;left:48px;top:40px;border-radius:50%;object-fit:cover;box-shadow:0 14px 32px rgba(0,0,0,.4),0 0 0 4px rgba(255,255,255,.18),0 0 0 5px rgba(232,196,122,.7);animation:sealFloat 7s ease-in-out infinite}
 .login-copy{position:relative;z-index:2;max-width:560px}
 .login-kicker{margin:0 0 10px;letter-spacing:2.4px;text-transform:uppercase;font-size:12px;color:#e8c47a}
@@ -322,3 +322,80 @@ html[dir=rtl] .record-cell{align-items:flex-end}
 .support-import{display:inline-flex;align-items:center;position:relative;overflow:hidden}
 .support-import input{position:absolute;inset:0;opacity:0;cursor:pointer}
 @media(max-width:980px){.support-grid{grid-template-columns:1fr}}
+
+/* Welcome banner: readable copy + art that never covers text */
+.welcome{
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(150px,210px);
+  grid-template-areas:"copy art";
+  align-items:center;
+  gap:18px 28px;
+  min-height:168px;
+  height:auto;
+  padding:28px 32px;
+  border-radius:18px;
+  overflow:hidden;
+  position:relative;
+  color:#fff;
+  background:var(--accent-banner);
+  box-shadow:0 18px 40px rgba(13,47,41,.16);
+  border:1px solid rgba(255,255,255,.1);
+}
+.welcome-copy{grid-area:copy;position:relative;z-index:2;max-width:36rem;padding-inline-end:.5rem}
+.welcome-kicker{letter-spacing:1.4px;color:rgba(247,243,223,.88)!important;font-weight:650}
+.welcome h2{font-size:clamp(22px,2.4vw,28px);margin:8px 0 8px;letter-spacing:-.4px;color:#fff;text-shadow:0 1px 12px rgba(0,0,0,.18)}
+.welcome p{font-size:14px;line-height:1.55;color:rgba(247,243,223,.9);margin:0;max-width:34rem}
+.welcome-art{
+  grid-area:art;
+  position:relative;
+  z-index:1;
+  width:100%;
+  height:132px;
+  opacity:.95;
+  overflow:visible;
+  justify-self:end;
+  pointer-events:none;
+}
+.art-moon{
+  position:absolute;width:54px;height:54px;border-radius:50%;
+  right:78px;top:14px;
+  background:rgba(247,243,223,.92);
+  box-shadow:14px -6px 0 rgba(12,36,28,.55),0 0 24px rgba(247,243,223,.25);
+}
+.art-dome{
+  position:absolute;width:150px;height:104px;right:28px;bottom:-36px;
+  border-radius:120px 120px 0 0;
+  background:linear-gradient(180deg,rgba(255,255,255,.28),rgba(255,255,255,.08));
+  border:6px solid rgba(247,243,223,.35);
+  box-shadow:inset 0 12px 24px rgba(255,255,255,.12);
+}
+.art-minaret{
+  position:absolute;width:20px;height:112px;right:8px;bottom:-34px;
+  background:linear-gradient(180deg,rgba(247,243,223,.45),rgba(255,255,255,.12));
+  border-radius:12px 12px 0 0;
+}
+.art-minaret:before{
+  content:"";position:absolute;top:-14px;left:-5px;width:30px;height:22px;
+  border-radius:50% 50% 4px 4px;background:rgba(247,243,223,.7);
+}
+.star{background:#f7f3df;box-shadow:0 0 10px rgba(247,243,223,.85)}
+.s1{top:18%;left:18%}.s2{top:28%;left:48%}.s3{top:12%;left:72%}.s4{top:42%;left:32%}
+
+html[dir=rtl] .welcome{
+  grid-template-columns:minmax(150px,210px) minmax(0,1fr);
+  grid-template-areas:"art copy";
+}
+html[dir=rtl] .welcome-copy{padding-inline-end:0;padding-inline-start:.5rem;text-align:right}
+html[dir=rtl] .welcome-art{justify-self:start}
+html[dir=rtl] .art-moon{right:auto;left:78px;box-shadow:-14px -6px 0 rgba(12,36,28,.55),0 0 24px rgba(247,243,223,.25)}
+html[dir=rtl] .art-dome{right:auto;left:28px}
+html[dir=rtl] .art-minaret{right:auto;left:8px}
+
+/* Keep login photo column on the left in Arabic */
+html[dir=rtl] .login-screen{direction:ltr}
+html[dir=rtl] .login-hero,
+html[dir=rtl] .login-side,
+html[dir=rtl] .login-copy,
+html[dir=rtl] .login-card{direction:rtl}
+html[dir=rtl] .login-hero{padding:42px 48px 46px 52px}
+html[dir=rtl] .login-photo{object-position:42% 40%}
