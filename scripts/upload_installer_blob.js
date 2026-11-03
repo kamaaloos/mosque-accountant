@@ -71,10 +71,11 @@ async function main() {
   const fileName =
     process.env.INSTALLER_FILE_NAME ||
     `MayleSoft-MosqueAccountant-Installer-${version}.exe`;
+  // Prefer the just-built installer over any stale landing/downloads copy.
   const candidates = [
     process.env.INSTALLER_LOCAL_PATH,
-    path.join(root, "landing", "downloads", fileName),
     path.join(root, "MayleSoft-Installer", "dist", fileName),
+    path.join(root, "landing", "downloads", fileName),
   ].filter(Boolean);
   const localPath = candidates.find((p) => fs.existsSync(p));
   const configPath =

@@ -1,7 +1,7 @@
 {
   "name": "maylesoft-mosque-accountant-installer",
   "productName": "MayleSoft Installer",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "MayleSoft Installer for Mosque Accountant",
   "main": "main.js",
   "author": "MayleSoft",
