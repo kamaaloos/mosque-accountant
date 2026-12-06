@@ -19,10 +19,15 @@ import { addPerson, currentUser, endSession, LoginScreen, readUsers, removePerso
 import { LicensePanel } from './LicensePanel';
 import { daysLeft, readInstall, type InstallRecord } from './license';
 import { SupportDesk } from './SupportDesk';
-import { recoveryFileExists, saveRecoveryFile } from './recoveryFile';
-import { buildBackup, hashSecret, makeRecoveryCode, parseBackup, readRecoveryHash, writeBackup, writeRecoveryHash } from './vault';
+import { clearRecoveryFile, saveRecoveryFile } from './recoveryFile';
+import { backupOverdue, daysSinceBackup, markBackupDone, readBackupMeta, writeBackupMeta, type BackupMeta } from './backupMeta';
+import { liveRows, monthTotals } from './ledgerMath';
+import { can, isAdmin } from './roles';
+import { flushStore, getItem, setItem } from './store';
+import { checkForAppUpdate, dismissUpdateVersion, type UpdateInfo } from './updateCheck';
+import { buildBackup, decryptBackup, encryptBackup, hashSecret, isEncryptedBackup, makeRecoveryCode, parseBackup, readRecoveryHash, writeBackup, writeRecoveryHash, type EncryptedBackupFile } from './vault';
 
-type Tx = { id: number; date: string; type: 'Income' | 'Expense'; category: string; description: string; fund: string; amount: number; savedBy?: string; updatedBy?: string };
+type Tx = { id: number; date: string; type: 'Income' | 'Expense'; category: string; description: string; fund: string; amount: number; savedBy?: string; updatedBy?: string; voidedAt?: string; voidedBy?: string };
 const seed: Tx[] = [
   { id: 9, date: '2026-11-06', type: 'Income', category: 'Jummah donations', description: 'Friday prayer donations', fund: 'General', amount: 770 },
   { id: 1, date: '2026-10-28', type: 'Income', category: 'Jummah donations', description: 'Friday prayer donations', fund: 'General', amount: 845 },
@@ -55,16 +60,13 @@ const seed: Tx[] = [
   { id: 102, date: '2025-11-18', type: 'Expense', category: 'Utilities', description: 'Heating and electricity', fund: 'General', amount: 410.8 },
   { id: 101, date: '2025-11-07', type: 'Income', category: 'Jummah donations', description: 'Friday prayer donations', fund: 'General', amount: 620 },
 ];
-const ORIGINAL_DEMO_IDS = new Set([1, 2, 3, 4, 5, 6]);
 function loadTransactions(): Tx[] {
   try {
-    const stored = localStorage.getItem('mosque-accountant-tx');
-    if (!stored) return seed;
+    const stored = getItem('mosque-accountant-tx');
+    if (!stored) return [];
     const parsed = JSON.parse(stored) as Tx[];
-    if (!Array.isArray(parsed) || parsed.length === 0) return seed;
-    const untouchedDemo = parsed.length === ORIGINAL_DEMO_IDS.size && parsed.every(item => ORIGINAL_DEMO_IDS.has(item.id));
-    return untouchedDemo ? seed : parsed;
-  } catch { return seed; }
+    return Array.isArray(parsed) ? parsed : [];
+  } catch { return []; }
 }
 type Fund = { name: string; color: string; note: string };
 const DEFAULT_FUNDS: Fund[] = [
@@ -76,7 +78,7 @@ const DEFAULT_FUNDS: Fund[] = [
 const FUNDS_KEY = 'mosque-accountant-funds';
 function loadFunds(): Fund[] {
   try {
-    const stored = localStorage.getItem(FUNDS_KEY);
+    const stored = getItem(FUNDS_KEY);
     if (!stored) return DEFAULT_FUNDS;
     const parsed = JSON.parse(stored) as Fund[];
     if (!Array.isArray(parsed)) return DEFAULT_FUNDS;
@@ -145,15 +147,37 @@ const PAGE_KEY: Record<string, Key> = {
   Reports: 'nav.reports',
   Settings: 'nav.settings'
 };
-const INCOME_CATEGORIES = ['Donations', 'Jummah donations', 'Monthly pledges', 'Zakat', 'Sadaqah', 'Other income'];
-const EXPENSE_CATEGORIES = ['Utilities', 'Maintenance', 'Community programs', 'Staff', 'Supplies', 'Other expense'];
+type Category = { name: string; type: 'Income' | 'Expense' };
+const DEFAULT_CATEGORIES: Category[] = [
+  { name: 'Donations', type: 'Income' }, { name: 'Jummah donations', type: 'Income' }, { name: 'Monthly pledges', type: 'Income' },
+  { name: 'Zakat', type: 'Income' }, { name: 'Sadaqah', type: 'Income' }, { name: 'Other income', type: 'Income' },
+  { name: 'Utilities', type: 'Expense' }, { name: 'Maintenance', type: 'Expense' }, { name: 'Community programs', type: 'Expense' },
+  { name: 'Staff', type: 'Expense' }, { name: 'Supplies', type: 'Expense' }, { name: 'Other expense', type: 'Expense' }
+];
+const CATEGORIES_KEY = 'mosque-accountant-categories';
+function loadCategories(): Category[] {
+  try {
+    const stored = getItem(CATEGORIES_KEY);
+    if (!stored) return DEFAULT_CATEGORIES;
+    const parsed = JSON.parse(stored) as Category[];
+    if (!Array.isArray(parsed)) return DEFAULT_CATEGORIES;
+    const next = parsed
+      .filter(item => item && typeof item.name === 'string' && item.name.trim() && (item.type === 'Income' || item.type === 'Expense'))
+      .map(item => ({ name: item.name.trim(), type: item.type as Category['type'] }));
+    const seen = new Set<string>();
+    const unique = next.filter(item => {
+      const key = `${item.type}:${item.name.toLowerCase()}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    if (!unique.some(item => item.type === 'Income') || !unique.some(item => item.type === 'Expense')) return DEFAULT_CATEGORIES;
+    return unique;
+  } catch { return DEFAULT_CATEGORIES; }
+}
 
 export default function App() {
-  const [transactions, setTransactions] = useState<Tx[]>(() => {
-    const loaded = loadTransactions();
-    try { localStorage.setItem('mosque-accountant-tx', JSON.stringify(loaded)); } catch { /* keep the in-memory ledger if storage is unavailable */ }
-    return loaded;
-  });
+  const [transactions, setTransactions] = useState<Tx[]>(loadTransactions);
   const [page, setPage] = useState('Overview');
   const [selectedFund, setSelectedFund] = useState<string | null>(null);
   const [reportLabel, setReportLabel] = useState('');
@@ -166,24 +190,30 @@ export default function App() {
   const [settings, setSettings] = useState<Settings>(loadSettings);
   const [funds, setFunds] = useState<Fund[]>(() => {
     const loaded = loadFunds();
-    try { localStorage.setItem(FUNDS_KEY, JSON.stringify(loaded)); } catch { /* keep the in-memory funds if storage is unavailable */ }
+    try { setItem(FUNDS_KEY, JSON.stringify(loaded)); } catch { /* keep the in-memory funds if storage is unavailable */ }
+    return loaded;
+  });
+  const [categories, setCategories] = useState<Category[]>(() => {
+    const loaded = loadCategories();
+    try { setItem(CATEGORIES_KEY, JSON.stringify(loaded)); } catch { /* keep in-memory categories if storage is unavailable */ }
     return loaded;
   });
   const [fundDialog, setFundDialog] = useState<string | null>(null);
   const [fundDraft, setFundDraft] = useState({ name: '', color: '#5b8def', note: '' });
   const [fundError, setFundError] = useState('');
+  const [catDialog, setCatDialog] = useState(false);
+  const [catDraft, setCatDraft] = useState('');
+  const [catError, setCatError] = useState('');
+  const incomeCategories = useMemo(() => categories.filter(item => item.type === 'Income').map(item => item.name), [categories]);
+  const expenseCategories = useMemo(() => categories.filter(item => item.type === 'Expense').map(item => item.name), [categories]);
+  const categoryOptions = draft.type === 'Income' ? incomeCategories : expenseCategories;
   const [user, setUser] = useState<AppUser | null>(() => currentUser());
   const [supportAllowed, setSupportAllowed] = useState(() => Boolean(window.mosqueDesktop?.supportMode));
   const [supportDesk, setSupportDesk] = useState(() => Boolean(window.mosqueDesktop?.supportMode));
   const [hasRecovery, setHasRecovery] = useState(() => Boolean(readRecoveryHash()));
-  const [recoveryOnDisk, setRecoveryOnDisk] = useState<boolean | null>(null);
-  useEffect(() => {
-    let live = true;
-    void recoveryFileExists().then(exists => { if (live) setRecoveryOnDisk(exists); });
-    return () => { live = false; };
-  }, [hasRecovery, user?.id]);
   const [install, setInstall] = useState<InstallRecord>(readInstall);
   const [licenseOpen, setLicenseOpen] = useState(false);
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
   useEffect(() => {
     if (window.location.hash.startsWith('#support')) {
       window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
@@ -193,6 +223,9 @@ export default function App() {
       if (!live || !ok) return;
       setSupportAllowed(true);
       setSupportDesk(true);
+    });
+    void checkForAppUpdate().then(info => {
+      if (live) setUpdate(info);
     });
     const onLicense = () => setInstall(readInstall());
     window.addEventListener('mosque-license', onLicense);
@@ -204,40 +237,104 @@ export default function App() {
   const closeDesk = () => setSupportDesk(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [importMessage, setImportMessage] = useState('');
+  const [showVoided, setShowVoided] = useState(false);
+  const [confirmVoid, setConfirmVoid] = useState(false);
+  const [backupMeta, setBackupMeta] = useState<BackupMeta>(() => readBackupMeta());
   const txFile = useRef<HTMLInputElement>(null);
   const fundFile = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const flush = () => { void flushStore(); };
+    window.addEventListener('beforeunload', flush);
+    return () => window.removeEventListener('beforeunload', flush);
+  }, []);
   rememberSettings(settings);
   const theme = useMemo(() => buildTheme(settings), [settings]);
-  const updateSettings = (patch: Partial<Settings>) => setSettings(prev => { const next = normalize({ ...prev, ...patch }); rememberSettings(next); return next; });
-  const persist = (next: Tx[]) => { setTransactions(next); localStorage.setItem('mosque-accountant-tx', JSON.stringify(next)); };
+  const updateSettings = (patch: Partial<Settings>) => {
+    if (!can(user, 'settings.manage')) {
+      const allowed = Object.keys(patch).every(key => key === 'locale');
+      if (!allowed) return;
+    }
+    setSettings(prev => { const next = normalize({ ...prev, ...patch }); rememberSettings(next); return next; });
+  };
+  const persist = (next: Tx[]) => { setTransactions(next); setItem('mosque-accountant-tx', JSON.stringify(next)); };
   const locale = settings.locale;
   const t = (key: Key, vars?: Record<string, string | number>) => phrase(locale, key, vars);
   const show = (value: string) => textOf(locale, value);
   const fundLabel = `${monthName(monthOf(fundAnchor), locale)} ${digits(yearOf(fundAnchor), locale)}`;
-  const fundMonthItems = useMemo(() => transactions.filter(item => item.date.startsWith(fundAnchor.slice(0, 7))), [transactions, fundAnchor]);
-  const fundYears = useMemo(() => listYears(transactions.map(item => item.date), fundAnchor), [transactions, fundAnchor]);
-  const totals = useMemo(() => {
-    const income = fundMonthItems.filter(t => t.type === 'Income').reduce((a, t) => a + t.amount, 0);
-    const expense = fundMonthItems.filter(t => t.type === 'Expense').reduce((a, t) => a + t.amount, 0);
-    return { income, expense, balance: income - expense };
-  }, [fundMonthItems]);
+  const liveTransactions = useMemo(() => liveRows(transactions), [transactions]);
+  const visibleTransactions = useMemo(() => (showVoided && isAdmin(user) ? transactions : liveTransactions), [showVoided, user, transactions, liveTransactions]);
+  const fundMonthItems = useMemo(() => visibleTransactions.filter(item => item.date.startsWith(fundAnchor.slice(0, 7))), [visibleTransactions, fundAnchor]);
+  const fundYears = useMemo(() => listYears(liveTransactions.map(item => item.date), fundAnchor), [liveTransactions, fundAnchor]);
+  const totals = useMemo(() => monthTotals(transactions, fundAnchor.slice(0, 7)), [transactions, fundAnchor]);
   const matchesQuery = (item: Tx) => `${item.description} ${describe(locale, item.description)} ${item.category} ${show(item.category)} ${item.fund} ${show(item.fund)} ${item.savedBy ?? ''} ${item.updatedBy ?? ''}`.toLowerCase().includes(search.toLowerCase());
-  const filtered = fundMonthItems.filter(t => (typeFilter === 'All' || t.type === typeFilter) && matchesQuery(t));
+  const filtered = fundMonthItems.filter(row => (typeFilter === 'All' || row.type === typeFilter) && matchesQuery(row));
   const fundMatches = fundMonthItems.filter(matchesQuery);
-  const beginNew = () => { setEditingId(null); setDraft({ type: 'Income', date: new Date().toISOString().slice(0, 10), category: 'Donations', description: '', fund: funds[0]?.name ?? 'General', amount: '' }); setDialog(true); };
-  const beginEdit = (item: Tx) => { setEditingId(item.id); setDraft({ type: item.type, date: item.date, category: item.category, description: item.description, fund: item.fund, amount: String(item.amount) }); setDialog(true); };
-  const closeDialog = () => { setDialog(false); setEditingId(null); };
-  const beginEditFund = (fund: Fund) => { setFundError(''); setFundDialog(fund.name); setFundDraft({ name: fund.name, color: fund.color, note: fund.note }); };
+  const beginNew = () => {
+    if (!can(user, 'tx.add')) return;
+    setEditingId(null);
+    setDraft({ type: 'Income', date: new Date().toISOString().slice(0, 10), category: incomeCategories[0] ?? 'Other income', description: '', fund: funds[0]?.name ?? 'General', amount: '' });
+    setDialog(true);
+  };
+  const beginEdit = (item: Tx) => {
+    if (!can(user, 'tx.edit') || item.voidedAt) return;
+    setEditingId(item.id);
+    setDraft({ type: item.type, date: item.date, category: item.category, description: item.description, fund: item.fund, amount: String(item.amount) });
+    setDialog(true);
+  };
+  const voidTransaction = (id: number) => {
+    if (!user || !can(user, 'tx.void')) return;
+    persist(transactions.map(item => item.id === id ? { ...item, voidedAt: new Date().toISOString(), voidedBy: user.name } : item));
+    closeDialog();
+  };
+  const closeDialog = () => { setDialog(false); setEditingId(null); setConfirmVoid(false); };
+  const backupDue = isAdmin(user) && backupOverdue(backupMeta);
+  const rememberCategories = (next: Category[]) => { setCategories(next); setItem(CATEGORIES_KEY, JSON.stringify(next)); };
+  const beginNewCategory = () => {
+    if (!can(user, 'category.manage')) return;
+    setCatError('');
+    setCatDraft('');
+    setCatDialog(true);
+  };
+  const saveCategory = () => {
+    if (!can(user, 'category.manage')) return;
+    const name = catDraft.trim();
+    const kind = draft.type === 'Expense' ? 'Expense' : 'Income';
+    if (!name) { setCatError(t('err.catName')); return; }
+    if (categories.some(item => item.type === kind && item.name.toLowerCase() === name.toLowerCase())) { setCatError(t('err.catTaken')); return; }
+    rememberCategories([...categories, { name, type: kind }]);
+    setDraft(current => ({ ...current, category: name }));
+    setCatDialog(false);
+    setCatDraft('');
+    setCatError('');
+  };
+  const beginNewFund = () => {
+    if (!can(user, 'fund.manage')) return;
+    setFundError('');
+    setFundDialog('__new__');
+    setFundDraft({ name: '', color: '#5b8def', note: '' });
+  };
+  const beginEditFund = (fund: Fund) => {
+    if (!can(user, 'fund.manage')) return;
+    setFundError('');
+    setFundDialog(fund.name);
+    setFundDraft({ name: fund.name, color: fund.color, note: fund.note });
+  };
   const saveFund = () => {
-    if (!user || !fundDialog) return;
+    if (!user || !can(user, 'fund.manage') || fundDialog === null) return;
     const name = fundDraft.name.trim();
     const note = fundDraft.note.trim();
     const color = isHexColor(fundDraft.color) ? fundDraft.color : '#5b8def';
     if (!name) { setFundError(t('err.fundName')); return; }
-    if (funds.some(item => item.name.toLowerCase() === name.toLowerCase() && item.name !== fundDialog)) { setFundError(t('err.fundTaken')); return; }
+    const creating = fundDialog === '__new__';
+    if (funds.some(item => item.name.toLowerCase() === name.toLowerCase() && (creating || item.name !== fundDialog))) { setFundError(t('err.fundTaken')); return; }
+    if (creating) {
+      rememberFunds([...funds, { name, color, note }]);
+      setDraft(current => ({ ...current, fund: name }));
+      setFundDialog(null);
+      return;
+    }
     const next = funds.map(item => item.name === fundDialog ? { name, color, note } : item);
-    setFunds(next);
-    localStorage.setItem(FUNDS_KEY, JSON.stringify(next));
+    rememberFunds(next);
     if (name !== fundDialog) {
       persist(transactions.map(item => item.fund === fundDialog ? { ...item, fund: name, updatedBy: user.name } : item));
       if (selectedFund === fundDialog) setSelectedFund(name);
@@ -245,11 +342,27 @@ export default function App() {
     }
     setFundDialog(null);
   };
+  const removeFund = () => {
+    if (!user || !can(user, 'fund.manage') || !fundDialog || fundDialog === '__new__') return;
+    if (funds.length <= 1) { setFundError(t('err.fundLast')); return; }
+    const fallback = funds.find(item => item.name !== fundDialog)?.name;
+    if (!fallback) { setFundError(t('err.fundLast')); return; }
+    rememberFunds(funds.filter(item => item.name !== fundDialog));
+    persist(transactions.map(item => item.fund === fundDialog ? { ...item, fund: fallback, updatedBy: user.name } : item));
+    if (selectedFund === fundDialog) setSelectedFund(fallback);
+    setDraft(current => current.fund === fundDialog ? { ...current, fund: fallback } : current);
+    setFundDialog(null);
+  };
   const addTransaction = () => {
     const amount = Number(draft.amount);
     if (!user || !draft.description.trim() || !Number.isFinite(amount) || amount <= 0) return;
-    if (editingId) persist(transactions.map(item => item.id === editingId ? { ...item, ...draft, type: draft.type as Tx['type'], amount, updatedBy: user.name } : item));
-    else persist([{ ...draft, id: Date.now(), type: draft.type as Tx['type'], amount, savedBy: user.name, updatedBy: '' }, ...transactions]);
+    if (editingId) {
+      if (!can(user, 'tx.edit')) return;
+      persist(transactions.map(item => item.id === editingId && !item.voidedAt ? { ...item, ...draft, type: draft.type as Tx['type'], amount, updatedBy: user.name } : item));
+    } else {
+      if (!can(user, 'tx.add')) return;
+      persist([{ ...draft, id: Date.now(), type: draft.type as Tx['type'], amount, savedBy: user.name, updatedBy: '' }, ...transactions]);
+    }
     closeDialog(); setDraft({ ...draft, description: '', amount: '' });
   };
   useEffect(() => {
@@ -257,8 +370,9 @@ export default function App() {
     const timer = window.setTimeout(() => setImportMessage(''), 4200);
     return () => window.clearTimeout(timer);
   }, [importMessage]);
-  const rememberFunds = (next: Fund[]) => { setFunds(next); localStorage.setItem(FUNDS_KEY, JSON.stringify(next)); };
+  const rememberFunds = (next: Fund[]) => { setFunds(next); setItem(FUNDS_KEY, JSON.stringify(next)); };
   const importTransactions = async (file: File) => {
+    if (!can(user, 'tx.import')) return;
     const rows = await readImportRows(file, 'csv.date');
     const headers = rows[0] ?? [];
     const date = headerIndex(headers, 'csv.date');
@@ -295,9 +409,14 @@ export default function App() {
       const palette = ['#5b8def', '#8b70d6', '#38a38b', '#d89b46', '#d46a6a', '#3d8ea8'];
       rememberFunds([...funds, ...extra.map((name, index) => ({ name, color: palette[index % palette.length], note: '' }))]);
     }
+    const knownCats = new Set(categories.map(item => `${item.type}:${item.name.toLowerCase()}`));
+    const extraCats = [...new Map(added.map(item => [`${item.type}:${item.category.toLowerCase()}`, { name: item.category, type: item.type } as Category])).values()]
+      .filter(item => !knownCats.has(`${item.type}:${item.name.toLowerCase()}`));
+    if (extraCats.length) rememberCategories([...categories, ...extraCats]);
     setImportMessage(added.length === 1 ? t('import.txOne') : t('import.txOk', { count: digits(added.length, locale) }));
   };
   const importFunds = async (file: File) => {
+    if (!can(user, 'fund.manage')) return;
     const rows = await readImportRows(file, 'csv.fundName');
     const headers = rows[0] ?? [];
     const nameCol = headerIndex(headers, 'csv.fundName');
@@ -321,7 +440,8 @@ export default function App() {
     rememberFunds(next);
     setImportMessage(changed === 1 ? t('import.fundOne') : t('import.fundOk', { count: digits(changed, locale) }));
   };
-  const exportCsv = (items: Tx[] = transactions, filename = 'mosque-ledger.csv') => {
+  const exportCsv = (items: Tx[] = liveTransactions, filename = 'mosque-ledger.csv') => {
+    if (!can(user, 'tx.export')) return;
     const rows = [[t('csv.date'), t('csv.type'), t('csv.category'), t('csv.description'), t('csv.fund'), t('csv.amount'), t('csv.saved'), t('csv.updated')], ...items.map(item => [item.date, show(item.type), show(item.category), item.description, show(item.fund), item.amount.toFixed(2), item.savedBy ?? '', item.updatedBy ?? ''])];
     const csv = rows.map(row => row.map(v => `"${String(v).replaceAll('"','""')}"`).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' }); const url = URL.createObjectURL(blob);
@@ -336,6 +456,7 @@ export default function App() {
     setSettings(nextSettings);
     setTransactions(file.transactions as Tx[]);
     setFunds(file.funds as Fund[]);
+    if (file.categories?.length) rememberCategories(file.categories as Category[]);
     const actor = currentUser();
     if (!actor) { endSession(); setUser(null); }
     else setUser(actor);
@@ -354,7 +475,7 @@ export default function App() {
   const trail = viewingFund ? `${upper(t('nav.finance'))} / ${upper(t('nav.funds'))} / ${upper(show(viewingFund))}` : `${upper(t('nav.finance'))} / ${upper(heading)}`;
   return <I18nProvider locale={locale}><FluentProvider theme={theme} dir={locale === 'ar' ? 'rtl' : 'ltr'}><div className="window-frame">
     <header className="titlebar"><img className="title-icon" src={settings.icon || APP_ICON} alt="" /><span>{supportDesk ? t('support.title') : settings.mosqueName}</span></header>
-    {supportAllowed && supportDesk ? <SupportDesk onClose={closeDesk} /> : user && user.role === 'admin' && recoveryOnDisk === null ? <div className="login-screen" /> : user && user.role === 'admin' && (!hasRecovery || recoveryOnDisk === false) ? <LoginScreen mosqueName={settings.mosqueName} icon={settings.icon || APP_ICON} motion={settings.motion} locale={locale} onLocale={next => updateSettings({ locale: next })} forceEnroll onEnter={() => { setHasRecovery(true); setRecoveryOnDisk(true); setUser(currentUser()); }} /> : user && daysLeft(install) < 0 ? <div className="license-gate"><LicensePanel blocking onChanged={setInstall} /><button type="button" className="login-alt" onClick={() => { endSession(); setUser(null); }}>{t('nav.signOut')}</button></div> : user ? <div className="app-shell">
+    {supportAllowed && supportDesk ? <SupportDesk onClose={closeDesk} /> : user && user.role === 'admin' && !hasRecovery ? <LoginScreen mosqueName={settings.mosqueName} icon={settings.icon || APP_ICON} motion={settings.motion} locale={locale} onLocale={next => updateSettings({ locale: next })} forceEnroll onEnter={() => { setHasRecovery(true); setUser(currentUser()); }} /> : user && daysLeft(install) < 0 ? <div className="license-gate"><LicensePanel blocking onChanged={setInstall} /><button type="button" className="login-alt" onClick={() => { endSession(); setUser(null); }}>{t('nav.signOut')}</button></div> : user ? <div className="app-shell">
     <aside className="sidebar">
       <div className="brand"><div className="brand-mark">{settings.logo ? <img className="brand-logo" src={settings.logo} alt="" /> : <BuildingMosque24Regular />}</div><div><Text weight="semibold">{settings.mosqueName}</Text><Text size={200} className="muted">{t('brand.workspace')}</Text></div></div>
       <Text size={100} weight="semibold" className="nav-label">{upper(t('nav.workspace'))}</Text>
@@ -363,8 +484,10 @@ export default function App() {
     </aside>
     <main className="main">
       {daysLeft(install) >= 0 && daysLeft(install) <= 7 && <button type="button" className="license-banner" onClick={() => setLicenseOpen(true)}>{daysLeft(install) === 0 ? t('license.last') : t('license.soon', { days: digits(daysLeft(install), locale) })}</button>}
+      {update && <div className="update-banner" role="status"><span>{t('update.available', { version: update.version })}</span><div className="update-actions"><button type="button" className="update-download" onClick={() => { void window.mosqueDesktop?.openExternal?.(update.downloadUrl); }}>{t('update.download')}</button><button type="button" className="update-dismiss" onClick={() => { dismissUpdateVersion(update.version); setUpdate(null); }}>{t('update.dismiss')}</button></div></div>}
+      {backupDue && <button type="button" className="backup-banner" onClick={() => { setPage('Settings'); setSelectedFund(null); }}>{t('backup.overdue')}</button>}
       <div key={viewingFund ? `fund-${viewingFund}` : page} className="stage">
-      <header className="topbar"><div><Text size={200} className="muted">{trail}</Text><h1>{heading}</h1></div><div className="top-actions"><label className="period"><CalendarLtr24Regular/><input type="month" aria-label={t('month')} value={fundAnchor.slice(0, 7)} onChange={event => { if (event.target.value) setFundAnchor(`${event.target.value}-01`); }} /></label><input ref={txFile} className="import-file" type="file" accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-label={t('import.tx')} onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void importTransactions(file); }} /><input ref={fundFile} className="import-file" type="file" accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-label={t('import.funds')} onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void importFunds(file); }} /><Button appearance="secondary" icon={<ArrowUpload24Regular />} onClick={() => txFile.current?.click()}>{t('import.tx')}</Button><Button appearance="secondary" icon={<ArrowUpload24Regular />} onClick={() => fundFile.current?.click()}>{t('import.funds')}</Button><a className="sample-link" href="/sample-import.xlsx" download="sample-import.xlsx">{t('import.sample')}</a><Button appearance="secondary" icon={<ArrowDownload24Regular />} onClick={() => exportCsv()}>{t('export')}</Button><Button appearance="primary" icon={<Add24Regular />} onClick={beginNew}>{t('tx.new')}</Button><div className="profile-chip" aria-label={`${user.name}, ${roleName}`}><Avatar name={user.name} color="brand" size={32} /><span className="profile-copy"><span className="profile-name">{user.name}</span><span className="profile-role">{roleName}</span></span></div></div></header>
+      <header className="topbar"><div><Text size={200} className="muted">{trail}</Text><h1>{heading}</h1></div><div className="top-actions"><label className="period"><CalendarLtr24Regular/><input type="month" aria-label={t('month')} value={fundAnchor.slice(0, 7)} onChange={event => { if (event.target.value) setFundAnchor(`${event.target.value}-01`); }} /></label><input ref={txFile} className="import-file" type="file" accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-label={t('import.tx')} onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void importTransactions(file); }} /><input ref={fundFile} className="import-file" type="file" accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-label={t('import.funds')} onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void importFunds(file); }} />{can(user, 'tx.import') && <Button appearance="secondary" icon={<ArrowUpload24Regular />} onClick={() => txFile.current?.click()}>{t('import.tx')}</Button>}{can(user, 'fund.manage') && <Button appearance="secondary" icon={<ArrowUpload24Regular />} onClick={() => fundFile.current?.click()}>{t('import.funds')}</Button>}{can(user, 'tx.import') && <a className="sample-link" href="/sample-import.xlsx" download="sample-import.xlsx">{t('import.sample')}</a>}{can(user, 'tx.export') && <Button appearance="secondary" icon={<ArrowDownload24Regular />} onClick={() => exportCsv()}>{t('export')}</Button>}{can(user, 'tx.add') && <Button appearance="primary" icon={<Add24Regular />} onClick={beginNew}>{t('tx.new')}</Button>}<div className="profile-chip" aria-label={`${user.name}, ${roleName}`}><Avatar name={user.name} color="brand" size={32} /><span className="profile-copy"><span className="profile-name">{user.name}</span><span className="profile-role">{roleName}</span></span></div></div></header>
       {importMessage && <p className="import-note" role="status">{importMessage}</p>}
       {page === 'Overview' && <>
         <div className="welcome"><div className="welcome-copy"><Text size={200} className="welcome-kicker">{t('greet')}</Text><h2>{t('overview.title')}</h2><p>{t('overview.lead')}</p></div><div className="welcome-art" aria-hidden="true"><span className="star s1"/><span className="star s2"/><span className="star s3"/><span className="star s4"/><div className="art-moon"/><div className="art-dome"/><div className="art-minaret"/></div></div>
@@ -372,23 +495,93 @@ export default function App() {
           <Metric title={t('metric.income')} value={money(totals.income)} icon={<ArrowDownRight24Regular/>} tone="green" note={t('metric.incomeNote')} />
           <Metric title={t('metric.expense')} value={money(totals.expense)} icon={<ArrowUpRight24Regular/>} tone="orange" note={t('metric.expenseNote')} />
           <Metric title={t('metric.balance')} value={money(totals.balance)} icon={<Wallet24Regular/>} tone="blue" note={t('metric.balanceNote')} />
-          <Metric title={t('metric.count')} value={digits(fundMonthItems.length, locale)} icon={<ReceiptMoney24Regular/>} tone="purple" note={fundLabel} />
+          <Metric title={t('metric.count')} value={digits(totals.count, locale)} icon={<ReceiptMoney24Regular/>} tone="purple" note={fundLabel} />
         </section>
-        <section className="content-grid"><Card className="ledger-card panel-mint"><CardHeader header={<div className="card-title"><div><Text weight="semibold">{t('recent.title')}</Text><Text size={200} className="muted">{t('recent.note')}</Text></div><Button appearance="subtle" onClick={() => setPage('Transactions')}>{t('recent.all')} <ArrowUpRight24Regular/></Button></div>} /><TransactionTable items={fundMonthItems.slice(0,5)} onEdit={beginEdit} /></Card><Card className="fund-card panel-sand"><CardHeader header={<div className="card-title"><div><Text weight="semibold">{t('funds.card')}</Text><Text size={200} className="muted">{fundLabel}</Text></div><Badge appearance="tint" color="informative">{t('funds.count', { count: digits(funds.length, locale) })}</Badge></div>} /><FundSummary funds={funds} transactions={fundMonthItems} onOpen={fund => openFund(fund, true)} onEdit={beginEditFund}/><div className="fund-foot"><CheckmarkCircle24Regular/><span>{t('funds.tracked')}</span></div></Card></section>
+        <section className="content-grid"><Card className="ledger-card panel-mint"><CardHeader header={<div className="card-title"><div><Text weight="semibold">{t('recent.title')}</Text><Text size={200} className="muted">{t('recent.note')}</Text></div><Button appearance="subtle" onClick={() => setPage('Transactions')}>{t('recent.all')} <ArrowUpRight24Regular/></Button></div>} /><TransactionTable items={fundMonthItems.slice(0,5)} onEdit={can(user, 'tx.edit') ? beginEdit : undefined} /></Card><Card className="fund-card panel-sand"><CardHeader header={<div className="card-title"><div><Text weight="semibold">{t('funds.card')}</Text><Text size={200} className="muted">{fundLabel}</Text></div><Badge appearance="tint" color="informative">{t('funds.count', { count: digits(funds.length, locale) })}</Badge></div>} /><FundSummary funds={funds} transactions={fundMonthItems} onOpen={fund => openFund(fund, true)} onEdit={can(user, 'fund.manage') ? beginEditFund : undefined}/><div className="fund-foot"><CheckmarkCircle24Regular/><span>{t('funds.tracked')}</span></div></Card></section>
       </>}
-      {page === 'Transactions' && <Card className="all-transactions"><div className="table-toolbar"><div><Text weight="semibold">{t('ledger.title')}</Text><Text size={200} className="muted">{t('ledger.note', { label: fundLabel })}</Text></div><div className="filters"><Input contentBefore={<Search24Regular/>} placeholder={t('search')} value={search} onChange={(_,d)=>setSearch(d.value)} /><Select value={typeFilter} onChange={(_,d)=>setTypeFilter(d.value)}><option value="All">{t('filter.all')}</option><option value="Income">{t('type.income')}</option><option value="Expense">{t('type.expense')}</option></Select></div></div><TransactionTable items={filtered} onEdit={beginEdit} /></Card>}
-      {page === 'Funds' && !selectedFund && <Card className="all-transactions"><div className="table-toolbar"><div><Text weight="semibold">{t('funds.card')}</Text><Text size={200} className="muted">{t('funds.hint', { label: fundLabel })}</Text></div><div className="filters"><Input contentBefore={<Search24Regular/>} placeholder={t('search')} value={search} onChange={(_,d)=>setSearch(d.value)} /><MonthPicker anchor={fundAnchor} years={fundYears} onChange={setFundAnchor} /></div></div><FundSummary funds={funds} transactions={fundMatches} detailed onOpen={fund => openFund(fund, true)} onEdit={beginEditFund} />{fundMatches.length === 0 ? <p className="muted fund-empty">{t('funds.empty', { label: fundLabel })}</p> : <TransactionTable items={fundMatches} onEdit={beginEdit} />}</Card>}
-      {viewingFund && <FundDetail fund={viewingFund} funds={funds} transactions={fundScoped ? fundMonthItems : transactions} period={fundScoped ? fundLabel : undefined} onBack={() => setSelectedFund(null)} onEdit={beginEdit} onEditFund={beginEditFund} />}
-      {page === 'Reports' && <ReportView funds={funds} transactions={transactions} anchor={fundAnchor} onAnchor={setFundAnchor} mosqueName={settings.mosqueName} onExport={exportCsv} onLabel={setReportLabel} onOpenFund={openFund} onEditFund={beginEditFund} />}
-      {page === 'Settings' && <SettingsPage settings={settings} actor={user} onChange={updateSettings} onReset={() => updateSettings(DEFAULT_SETTINGS)} onActor={() => { const next = currentUser(); if (!next) endSession(); setUser(next); }} onRestore={restoreArchive} />}
+      {page === 'Transactions' && <Card className="all-transactions"><div className="table-toolbar"><div><Text weight="semibold">{t('ledger.title')}</Text><Text size={200} className="muted">{t('ledger.note', { label: fundLabel })}</Text></div><div className="filters"><Input contentBefore={<Search24Regular/>} placeholder={t('search')} value={search} onChange={(_,d)=>setSearch(d.value)} /><Select value={typeFilter} onChange={(_,d)=>setTypeFilter(d.value)}><option value="All">{t('filter.all')}</option><option value="Income">{t('type.income')}</option><option value="Expense">{t('type.expense')}</option></Select>{isAdmin(user) && <label className="void-toggle"><Switch checked={showVoided} onChange={(_, data) => setShowVoided(data.checked)} />{t('tx.showVoided')}</label>}</div></div><TransactionTable items={filtered} onEdit={can(user, 'tx.edit') ? beginEdit : undefined} /></Card>}
+      {page === 'Funds' && !selectedFund && <Card className="all-transactions"><div className="table-toolbar"><div><Text weight="semibold">{t('funds.card')}</Text><Text size={200} className="muted">{t('funds.hint', { label: fundLabel })}</Text></div><div className="filters"><Input contentBefore={<Search24Regular/>} placeholder={t('search')} value={search} onChange={(_,d)=>setSearch(d.value)} /><MonthPicker anchor={fundAnchor} years={fundYears} onChange={setFundAnchor} />{can(user, 'fund.manage') && <Button appearance="primary" icon={<Add24Regular />} onClick={beginNewFund}>{t('funds.add')}</Button>}</div></div><FundSummary funds={funds} transactions={fundMatches} detailed onOpen={fund => openFund(fund, true)} onEdit={can(user, 'fund.manage') ? beginEditFund : undefined} />{fundMatches.length === 0 ? <p className="muted fund-empty">{t('funds.empty', { label: fundLabel })}</p> : <TransactionTable items={fundMatches} onEdit={can(user, 'tx.edit') ? beginEdit : undefined} />}</Card>}
+      {viewingFund && <FundDetail fund={viewingFund} funds={funds} transactions={fundScoped ? fundMonthItems : visibleTransactions} period={fundScoped ? fundLabel : undefined} onBack={() => setSelectedFund(null)} onEdit={can(user, 'tx.edit') ? beginEdit : undefined} onEditFund={can(user, 'fund.manage') ? beginEditFund : undefined} />}
+      {page === 'Reports' && <ReportView funds={funds} transactions={liveTransactions} anchor={fundAnchor} onAnchor={setFundAnchor} mosqueName={settings.mosqueName} onExport={exportCsv} onLabel={setReportLabel} onOpenFund={openFund} onEditFund={can(user, 'fund.manage') ? beginEditFund : undefined} />}
+      {page === 'Settings' && <SettingsPage settings={settings} actor={user} categories={categories} onCategories={rememberCategories} onChange={updateSettings} onReset={() => updateSettings(DEFAULT_SETTINGS)} onActor={() => { const next = currentUser(); if (!next) endSession(); setUser(next); }} backupMeta={backupMeta} onBackupMeta={setBackupMeta} onRestore={restoreArchive} onRenameCategory={(from, to, kind) => { persist(transactions.map(item => item.category === from && item.type === kind ? { ...item, category: to, updatedBy: user.name } : item)); setDraft(current => current.category === from && current.type === kind ? { ...current, category: to } : current); }} onRemoveCategory={(name, fallback, kind) => { persist(transactions.map(item => item.category === name && item.type === kind ? { ...item, category: fallback, updatedBy: user.name } : item)); setDraft(current => current.category === name && current.type === kind ? { ...current, category: fallback } : current); }} sampleLoaded={transactions.length > 0} onLoadSample={() => { if (transactions.length) return; persist(seed); }} />}
       </div>
     </main>
-    </div> : <LoginScreen mosqueName={settings.mosqueName} icon={settings.icon || APP_ICON} motion={settings.motion} locale={locale} onLocale={next => updateSettings({ locale: next })} onEnter={() => { setHasRecovery(true); setRecoveryOnDisk(true); setUser(currentUser()); }} />}
+    </div> : <LoginScreen mosqueName={settings.mosqueName} icon={settings.icon || APP_ICON} motion={settings.motion} locale={locale} onLocale={next => updateSettings({ locale: next })} onEnter={() => { setHasRecovery(true); setUser(currentUser()); }} />}
     <footer className="status-bar"><span className="status-save"><span className="status-dot" />{t('status.saved')}</span><span>{t('status.copy')}</span></footer>
     {licenseOpen && <LicensePanel onClose={() => setLicenseOpen(false)} onChanged={record => { setInstall(record); if (daysLeft(record) > 7) setLicenseOpen(false); }} />}
-    {dialog && <Dialog open onOpenChange={(_, d) => { setDialog(d.open); if (!d.open) setEditingId(null); }}><DialogSurface><DialogTitle>{editingId ? t('tx.edit') : t('tx.new')}</DialogTitle><DialogBody><div className="form-grid"><div className="form-full"><Label>{t('tx.type')}</Label><div className="type-toggle"><Button appearance={draft.type==='Income'?'primary':'secondary'} onClick={()=>setDraft({...draft,type:'Income'})}>{t('type.income')}</Button><Button appearance={draft.type==='Expense'?'primary':'secondary'} onClick={()=>setDraft({...draft,type:'Expense'})}>{t('type.expense')}</Button></div></div><div><Label>{t('tx.date')}</Label><Input type="date" value={draft.date} onChange={(_,d)=>setDraft({...draft,date:d.value})}/></div><div><Label>{t('tx.amount', { currency: settings.currency })}</Label><Input type="number" min="0.01" step="0.01" placeholder="0.00" value={draft.amount} onChange={(_,d)=>setDraft({...draft,amount:d.value})}/></div><div><Label>{t('tx.category')}</Label><Select value={draft.category} onChange={(_,d)=>setDraft({...draft,category:d.value})}>{(draft.type==='Income'?INCOME_CATEGORIES:EXPENSE_CATEGORIES).map(c=><option key={c} value={c}>{show(c)}</option>)}</Select></div><div><Label>{t('tx.fund')}</Label><Select value={draft.fund} onChange={(_,d)=>setDraft({...draft,fund:d.value})}>{funds.map(f=><option key={f.name} value={f.name}>{show(f.name)}</option>)}</Select></div><div className="form-full"><Label>{t('tx.description')}</Label><Input placeholder={t('tx.placeholder')} value={draft.description} onChange={(_,d)=>setDraft({...draft,description:d.value})}/></div></div></DialogBody><DialogActions><Button appearance="secondary" type="button" onClick={closeDialog}>{t('cancel')}</Button><Button appearance="primary" onClick={addTransaction} disabled={!draft.description.trim()||Number(draft.amount)<=0}>{editingId ? t('tx.saveChanges') : t('tx.save')}</Button></DialogActions></DialogSurface></Dialog>}
-    {fundDialog && <Dialog open onOpenChange={(_, data) => { if (!data.open) setFundDialog(null); }}><DialogSurface><DialogTitle>{t('funds.edit')}</DialogTitle><DialogBody><div className="form-grid"><div className="form-full"><Label>{t('fund.name')}</Label><Input value={fundDraft.name} onChange={(_, data) => setFundDraft({ ...fundDraft, name: data.value })} /></div><div className="fund-color-field"><Label>{t('fund.color')}</Label><input type="color" aria-label={t('fund.color')} value={isHexColor(fundDraft.color) ? fundDraft.color : '#5b8def'} onChange={event => setFundDraft({ ...fundDraft, color: event.target.value })} /></div><div className="form-full"><Label htmlFor="fund-note">{t('fund.note')}</Label><textarea id="fund-note" className="fund-note" rows={3} value={fundDraft.note} onChange={event => setFundDraft({ ...fundDraft, note: event.target.value })} /></div>{fundError && <p className="form-full fund-error">{fundError}</p>}</div></DialogBody><DialogActions><Button appearance="secondary" onClick={() => setFundDialog(null)}>{t('cancel')}</Button><Button appearance="primary" onClick={saveFund}>{t('tx.saveChanges')}</Button></DialogActions></DialogSurface></Dialog>}
+    {dialog && <Dialog open onOpenChange={(_, d) => { setDialog(d.open); if (!d.open) { setEditingId(null); setConfirmVoid(false); } }}><DialogSurface><DialogTitle>{editingId ? t('tx.edit') : t('tx.new')}</DialogTitle><DialogBody><div className="form-grid"><div className="form-full"><Label>{t('tx.type')}</Label><div className="type-toggle"><Button appearance={draft.type==='Income'?'primary':'secondary'} onClick={()=>setDraft({...draft,type:'Income',category: incomeCategories.includes(draft.category) ? draft.category : (incomeCategories[0] ?? 'Other income')})}>{t('type.income')}</Button><Button appearance={draft.type==='Expense'?'primary':'secondary'} onClick={()=>setDraft({...draft,type:'Expense',category: expenseCategories.includes(draft.category) ? draft.category : (expenseCategories[0] ?? 'Other expense')})}>{t('type.expense')}</Button></div></div><div><Label>{t('tx.date')}</Label><Input type="date" value={draft.date} onChange={(_,d)=>setDraft({...draft,date:d.value})}/></div><div><Label>{t('tx.amount', { currency: settings.currency })}</Label><Input type="number" min="0.01" step="0.01" placeholder="0.00" value={draft.amount} onChange={(_,d)=>setDraft({...draft,amount:d.value})}/></div><div className="field-with-action"><Label>{t('tx.category')}</Label><div className="field-action-row"><Select value={categoryOptions.includes(draft.category) ? draft.category : (categoryOptions[0] ?? '')} onChange={(_,d)=>setDraft({...draft,category:d.value})}>{categoryOptions.map(c=><option key={c} value={c}>{show(c)}</option>)}</Select>{can(user, 'category.manage') && <Button appearance="secondary" icon={<Add24Regular />} onClick={beginNewCategory}>{t('categories.add')}</Button>}</div></div><div><Label>{t('tx.fund')}</Label><Select value={draft.fund} onChange={(_,d)=>setDraft({...draft,fund:d.value})}>{funds.map(f=><option key={f.name} value={f.name}>{show(f.name)}</option>)}</Select></div><div className="form-full"><Label>{t('tx.description')}</Label><Input placeholder={t('tx.placeholder')} value={draft.description} onChange={(_,d)=>setDraft({...draft,description:d.value})}/></div>{editingId && can(user, 'tx.void') && (confirmVoid ? <p className="form-full muted">{t('tx.voidConfirm')}</p> : null)}</div></DialogBody><DialogActions>{editingId && can(user, 'tx.void') && (confirmVoid ? <Button appearance="secondary" onClick={() => voidTransaction(editingId)}>{t('tx.void')}</Button> : <Button appearance="secondary" onClick={() => setConfirmVoid(true)}>{t('tx.void')}</Button>)}<Button appearance="secondary" type="button" onClick={closeDialog}>{t('cancel')}</Button><Button appearance="primary" onClick={addTransaction} disabled={!draft.description.trim()||Number(draft.amount)<=0}>{editingId ? t('tx.saveChanges') : t('tx.save')}</Button></DialogActions></DialogSurface></Dialog>}
+    {catDialog && <Dialog open onOpenChange={(_, data) => { if (!data.open) setCatDialog(false); }}><DialogSurface><DialogTitle>{t('categories.new')}</DialogTitle><DialogBody><div className="form-grid"><div className="form-full"><Label>{t('categories.name')}</Label><Input value={catDraft} autoFocus onChange={(_, data) => { setCatDraft(data.value); setCatError(''); }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); saveCategory(); } }} /><Text size={200} className="muted">{draft.type === 'Expense' ? t('categories.expense') : t('categories.income')}</Text>{catError && <p className="fund-error">{catError}</p>}</div></div></DialogBody><DialogActions><Button appearance="secondary" onClick={() => setCatDialog(false)}>{t('cancel')}</Button><Button appearance="primary" onClick={saveCategory}>{t('categories.add')}</Button></DialogActions></DialogSurface></Dialog>}
+    {fundDialog !== null && <Dialog open onOpenChange={(_, data) => { if (!data.open) setFundDialog(null); }}><DialogSurface><DialogTitle>{fundDialog === '__new__' ? t('funds.new') : t('funds.edit')}</DialogTitle><DialogBody><div className="form-grid"><div className="form-full"><Label>{t('fund.name')}</Label><Input value={fundDraft.name} onChange={(_, data) => setFundDraft({ ...fundDraft, name: data.value })} /></div><div className="fund-color-field"><Label>{t('fund.color')}</Label><input type="color" aria-label={t('fund.color')} value={isHexColor(fundDraft.color) ? fundDraft.color : '#5b8def'} onChange={event => setFundDraft({ ...fundDraft, color: event.target.value })} /></div><div className="form-full"><Label htmlFor="fund-note">{t('fund.note')}</Label><textarea id="fund-note" className="fund-note" rows={3} value={fundDraft.note} onChange={event => setFundDraft({ ...fundDraft, note: event.target.value })} /></div>{fundError && <p className="form-full fund-error">{fundError}</p>}</div></DialogBody><DialogActions>{fundDialog !== '__new__' && <Button appearance="secondary" onClick={removeFund}>{t('remove')}</Button>}<Button appearance="secondary" onClick={() => setFundDialog(null)}>{t('cancel')}</Button><Button appearance="primary" onClick={saveFund}>{fundDialog === '__new__' ? t('funds.add') : t('tx.saveChanges')}</Button></DialogActions></DialogSurface></Dialog>}
   </div></FluentProvider></I18nProvider>;
+}
+function CategoriesCard({ categories, onCategories, onRename, onRemove }: {
+  categories: Category[];
+  onCategories: (next: Category[]) => void;
+  onRename: (from: string, to: string, kind: 'Income' | 'Expense') => void;
+  onRemove: (name: string, fallback: string, kind: 'Income' | 'Expense') => void;
+}) {
+  const { locale, t } = useI18n();
+  const [editing, setEditing] = useState<string | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
+  const [name, setName] = useState('');
+  const [type, setType] = useState<'Income' | 'Expense'>('Income');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const labelOf = (value: string) => textOf(locale, value);
+  const clearForm = () => { setEditing(null); setName(''); setType('Income'); setError(''); };
+  const create = () => {
+    const nextName = name.trim();
+    if (!nextName) { setError(t('err.catName')); setNotice(''); return; }
+    if (categories.some(item => item.type === type && item.name.toLowerCase() === nextName.toLowerCase())) { setError(t('err.catTaken')); setNotice(''); return; }
+    onCategories([...categories, { name: nextName, type }]);
+    clearForm(); setNotice(t('categories.added', { name: nextName }));
+  };
+  const beginEdit = (item: Category) => {
+    setEditing(`${item.type}:${item.name}`); setName(item.name); setType(item.type); setError(''); setNotice(''); setConfirmRemove(null);
+  };
+  const save = () => {
+    if (!editing) return;
+    const [oldTypeRaw, ...rest] = editing.split(':');
+    const oldType = oldTypeRaw === 'Expense' ? 'Expense' : 'Income';
+    const oldName = rest.join(':');
+    const nextName = name.trim();
+    if (!nextName) { setError(t('err.catName')); setNotice(''); return; }
+    if (categories.some(item => item.type === type && item.name.toLowerCase() === nextName.toLowerCase() && !(item.type === oldType && item.name === oldName))) {
+      setError(t('err.catTaken')); setNotice(''); return;
+    }
+    onCategories(categories.map(item => item.type === oldType && item.name === oldName ? { name: nextName, type } : item));
+    if (oldName !== nextName || oldType !== type) onRename(oldName, nextName, oldType);
+    clearForm(); setNotice(t('categories.updated', { name: nextName }));
+  };
+  const remove = (item: Category) => {
+    const sameType = categories.filter(entry => entry.type === item.type);
+    if (sameType.length <= 1) { setError(t('err.catLast')); setNotice(''); setConfirmRemove(null); return; }
+    const fallback = sameType.find(entry => entry.name !== item.name)?.name;
+    if (!fallback) { setError(t('err.catLast')); setNotice(''); setConfirmRemove(null); return; }
+    onCategories(categories.filter(entry => !(entry.type === item.type && entry.name === item.name)));
+    onRemove(item.name, fallback, item.type);
+    if (editing === `${item.type}:${item.name}`) clearForm();
+    setConfirmRemove(null); setError(''); setNotice(t('categories.removed', { name: item.name }));
+  };
+  const income = categories.filter(item => item.type === 'Income');
+  const expense = categories.filter(item => item.type === 'Expense');
+  const list = (items: Category[], label: string) => <>
+    <Text size={200} weight="semibold">{label}</Text>
+    <ul className="people-list">{items.map(item => <li key={`${item.type}:${item.name}`}><span>{labelOf(item.name)}</span><span className="people-actions"><button type="button" className="record-edit" onClick={() => beginEdit(item)}>{t('edit')}</button>{confirmRemove === `${item.type}:${item.name}` ? <><button type="button" className="people-remove" onClick={() => remove(item)}>{t('remove')}</button><button type="button" className="record-edit" onClick={() => setConfirmRemove(null)}>{t('cancel')}</button></> : <button type="button" className="people-remove" onClick={() => setConfirmRemove(`${item.type}:${item.name}`)}>{t('remove')}</button>}</span></li>)}</ul>
+  </>;
+  return <Card className="report-card settings-card">
+    <Text weight="semibold">{t('categories.title')}</Text>
+    <p className="muted report-note">{t('categories.note')}</p>
+    {list(income, t('categories.income'))}
+    {list(expense, t('categories.expense'))}
+    <div className="categories-form">
+      <div><Label htmlFor="cat-name">{t('categories.name')}</Label><Input id="cat-name" value={name} onChange={(_, data) => { setName(data.value); setError(''); }} /></div>
+      <div><Label htmlFor="cat-type">{t('tx.type')}</Label><Select id="cat-type" value={type} disabled={Boolean(editing)} onChange={(_, data) => setType(data.value === 'Expense' ? 'Expense' : 'Income')}><option value="Income">{t('type.income')}</option><option value="Expense">{t('type.expense')}</option></Select></div>
+      <div className="people-buttons">{editing ? <><Button appearance="primary" onClick={save}>{t('tx.saveChanges')}</Button><Button appearance="secondary" onClick={clearForm}>{t('cancel')}</Button></> : <Button appearance="primary" icon={<Add24Regular />} onClick={create}>{t('categories.add')}</Button>}</div>
+    </div>
+    {error && <p className="login-error" role="alert">{error}</p>}
+    {notice && <p className="people-notice">{notice}</p>}
+  </Card>;
 }
 function PeopleCard({ actorId, onActor }: { actorId: string; onActor: () => void }) {
   const { t } = useI18n();
@@ -443,7 +636,12 @@ function PeopleCard({ actorId, onActor }: { actorId: string; onActor: () => void
     {notice && <p className="people-notice">{notice}</p>}
   </Card>;
 }
-function SafetyCards({ settings, onRestore }: { settings: Settings; onRestore: (raw: unknown) => string }) {
+function SafetyCards({ settings, backupMeta, onBackupMeta, onRestore }: {
+  settings: Settings;
+  backupMeta: BackupMeta;
+  onBackupMeta: (next: BackupMeta) => void;
+  onRestore: (raw: unknown) => string;
+}) {
   const { locale, t } = useI18n();
   const fileRef = useRef<HTMLInputElement>(null);
   const [ready, setReady] = useState(() => Boolean(readRecoveryHash()));
@@ -451,57 +649,123 @@ function SafetyCards({ settings, onRestore }: { settings: Settings; onRestore: (
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [confirmRestore, setConfirmRestore] = useState<unknown>(null);
+  const [lockedRestore, setLockedRestore] = useState<EncryptedBackupFile | null>(null);
+  const [backupKind, setBackupKind] = useState<'plain' | 'locked'>('locked');
+  const [backupPassword, setBackupPassword] = useState('');
+  const [backupPasswordAgain, setBackupPasswordAgain] = useState('');
+  const [unlockPassword, setUnlockPassword] = useState('');
   const [copied, setCopied] = useState(false);
   const [working, setWorking] = useState(false);
+  const age = daysSinceBackup(backupMeta);
+  const lastNote = age === null ? t('backup.lastNever') : age === 0 ? t('backup.lastToday') : t('backup.lastDays', { days: digits(age, locale) });
   const issue = async () => {
     if (working) return;
     setWorking(true);
     try {
       const next = makeRecoveryCode();
       writeRecoveryHash(await hashSecret(next));
-      const file = await saveRecoveryFile(locale, next);
       setCode(next);
       setReady(true);
       setCopied(false);
-      setError(file ? '' : t('login.recoverySaveFailed'));
-      setNotice(file ? t('login.recoverySavedTo', { path: file }) : '');
+      setError('');
+      setNotice(t('login.recoveryNoFile'));
+      void clearRecoveryFile();
     } finally { setWorking(false); }
+  };
+  const saveRecoveryNote = async () => {
+    if (!code) return;
+    const file = await saveRecoveryFile(locale, code);
+    setError(file ? '' : t('login.recoverySaveFailed'));
+    setNotice(file ? t('login.recoverySavedTo', { path: file }) : '');
   };
   const copy = async () => {
     try { await navigator.clipboard.writeText(code); setCopied(true); } catch { setCopied(false); }
   };
-  const save = () => {
+  const writeBackupFile = async (payload: unknown, locked: boolean) => {
+    const json = JSON.stringify(payload, null, 2);
+    const stamp = new Date().toISOString().slice(0, 10);
+    const name = locked ? `mosque-accountant-backup-${stamp}.locked.json` : `mosque-accountant-backup-${stamp}.json`;
+    const desktopPath = await window.mosqueDesktop?.saveBackupFile?.(name, json);
+    if (desktopPath) {
+      onBackupMeta(markBackupDone());
+      setError('');
+      setNotice(t('backup.savedTo', { path: desktopPath }));
+      return;
+    }
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    link.click();
+    URL.revokeObjectURL(url);
+    onBackupMeta(markBackupDone());
+    setError('');
+    setNotice(t('backup.saved'));
+  };
+  const save = async () => {
+    if (working) return;
+    if (backupKind === 'locked') {
+      if (backupPassword.trim().length < 8) { setError(t('err.backupPassword')); return; }
+      if (backupPassword !== backupPasswordAgain) { setError(t('err.backupPasswordMatch')); return; }
+    }
+    setWorking(true);
     try {
       const file = buildBackup(settings as unknown as Record<string, unknown>);
       if (!file) { setError(t('err.backup')); return; }
-      const blob = new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `mosque-accountant-backup-${new Date().toISOString().slice(0, 10)}.json`;
-      link.click();
-      URL.revokeObjectURL(url);
-      setError('');
-      setNotice(t('backup.saved'));
+      if (backupKind === 'locked') {
+        const locked = await encryptBackup(file, backupPassword);
+        await writeBackupFile(locked, true);
+        setBackupPassword('');
+        setBackupPasswordAgain('');
+      } else {
+        await writeBackupFile(file, false);
+      }
     } catch { setError(t('err.backup')); }
+    finally { setWorking(false); }
   };
   const pick = async (file?: File) => {
     if (!file) return;
     try {
       const parsed = JSON.parse(await file.text()) as unknown;
-      if (!parseBackup(parsed)) { setError(t('err.backup')); setConfirmRestore(null); return; }
+      if (isEncryptedBackup(parsed)) {
+        setConfirmRestore(null);
+        setLockedRestore(parsed);
+        setUnlockPassword('');
+        setError('');
+        setNotice('');
+        return;
+      }
+      if (!parseBackup(parsed)) { setError(t('err.backup')); setConfirmRestore(null); setLockedRestore(null); return; }
       setError('');
       setNotice('');
+      setLockedRestore(null);
       setConfirmRestore(parsed);
-    } catch { setError(t('err.backup')); setConfirmRestore(null); }
+    } catch { setError(t('err.backup')); setConfirmRestore(null); setLockedRestore(null); }
+  };
+  const unlock = async () => {
+    if (!lockedRestore || working) return;
+    if (!unlockPassword) { setError(t('err.backupPassword')); return; }
+    setWorking(true);
+    try {
+      const opened = await decryptBackup(lockedRestore, unlockPassword);
+      if (!opened) { setError(t('err.backupUnlock')); return; }
+      setLockedRestore(null);
+      setUnlockPassword('');
+      setConfirmRestore(opened);
+      setError('');
+    } finally { setWorking(false); }
   };
   const restore = () => {
     const message = onRestore(confirmRestore);
     if (message) { setError(t(message as Key)); return; }
     setConfirmRestore(null);
+    setLockedRestore(null);
+    setUnlockPassword('');
     setReady(Boolean(readRecoveryHash()));
     setCode('');
     setError('');
+    onBackupMeta(markBackupDone());
     setNotice(t('backup.done'));
   };
   return <>
@@ -509,25 +773,69 @@ function SafetyCards({ settings, onRestore }: { settings: Settings; onRestore: (
       <Text weight="semibold">{t('recovery.title')}</Text>
       <p className="muted report-note">{t('recovery.note')}</p>
       <p className="muted report-note">{ready ? t('recovery.ready') : t('recovery.missing')}</p>
-      {code && <><p className="recovery-key">{code}</p><p className="muted report-note">{t('login.recoveryShow')}</p><div className="people-buttons"><Button appearance="secondary" onClick={() => { void copy(); }}>{copied ? t('recovery.copied') : t('recovery.copy')}</Button></div></>}
+      {code && <><p className="recovery-key">{code}</p><p className="muted report-note">{t('login.recoveryShow')}</p><p className="muted report-note">{t('login.recoveryNoFile')}</p><div className="people-buttons"><Button appearance="secondary" onClick={() => { void copy(); }}>{copied ? t('recovery.copied') : t('recovery.copy')}</Button><Button appearance="secondary" onClick={() => { void saveRecoveryNote(); }}>{t('login.recoverySaveOptional')}</Button><Button appearance="secondary" onClick={() => { void clearRecoveryFile().then(() => setNotice(t('recovery.wiped'))); }}>{t('recovery.wipeFile')}</Button></div></>}
       {ready && !code && <p className="muted report-note">{t('recovery.replaceNote')}</p>}
       <Button appearance="secondary" disabled={working} onClick={() => { void issue(); }}>{ready ? t('recovery.replace') : t('recovery.create')}</Button>
     </Card>
     <Card className="report-card settings-card">
       <Text weight="semibold">{t('backup.title')}</Text>
       <p className="muted report-note">{t('backup.note')}</p>
+      <p className="backup-warn" role="note">{backupKind === 'plain' ? `${t('backup.plainWarn')} ${t('backup.credentials')}` : t('backup.lockedSave')}</p>
+      <p className="muted report-note">{lastNote}</p>
+      <div className="form-grid backup-remind">
+        <div>
+          <Label>{t('backup.remind')}</Label>
+          <Select aria-label={t('backup.remind')} value={String(backupMeta.remindDays)} onChange={(_, data) => onBackupMeta(writeBackupMeta({ remindDays: Number(data.value) }))}>
+            <option value="0">{t('backup.remindOff')}</option>
+            <option value="7">{t('backup.remind7')}</option>
+            <option value="14">{t('backup.remind14')}</option>
+            <option value="30">{t('backup.remind30')}</option>
+          </Select>
+        </div>
+        <div>
+          <Label>{t('backup.kind')}</Label>
+          <Select aria-label={t('backup.kind')} value={backupKind} onChange={(_, data) => { setBackupKind(data.value === 'plain' ? 'plain' : 'locked'); setError(''); }}>
+            <option value="locked">{t('backup.kindLocked')}</option>
+            <option value="plain">{t('backup.kindPlain')}</option>
+          </Select>
+        </div>
+        {backupKind === 'locked' && <>
+          <div><Label htmlFor="backup-password">{t('backup.password')}</Label><Input id="backup-password" type="password" value={backupPassword} onChange={(_, data) => { setBackupPassword(data.value); setError(''); }} /></div>
+          <div><Label htmlFor="backup-password-again">{t('backup.passwordAgain')}</Label><Input id="backup-password-again" type="password" value={backupPasswordAgain} onChange={(_, data) => { setBackupPasswordAgain(data.value); setError(''); }} /></div>
+        </>}
+      </div>
       <div className="people-buttons">
-        <Button appearance="primary" onClick={save}>{t('backup.save')}</Button>
+        <Button appearance="primary" disabled={working} onClick={() => { void save(); }}>{t('backup.save')}</Button>
         <Button appearance="secondary" onClick={() => fileRef.current?.click()}>{t('backup.restore')}</Button>
       </div>
       <input ref={fileRef} className="import-file" type="file" accept="application/json,.json" aria-label={t('backup.restore')} onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; void pick(file); }} />
+      {lockedRestore && <div className="backup-unlock">
+        <p className="muted report-note">{t('backup.lockedNote')}</p>
+        <div><Label htmlFor="backup-unlock">{t('backup.password')}</Label><Input id="backup-unlock" type="password" value={unlockPassword} onChange={(_, data) => { setUnlockPassword(data.value); setError(''); }} /></div>
+        <div className="people-buttons"><Button appearance="primary" disabled={working} onClick={() => { void unlock(); }}>{t('backup.unlock')}</Button><Button appearance="secondary" onClick={() => { setLockedRestore(null); setUnlockPassword(''); }}>{t('cancel')}</Button></div>
+      </div>}
       {confirmRestore != null && <div className="people-buttons"><p className="muted report-note">{t('backup.confirm')}</p><Button appearance="primary" onClick={restore}>{t('backup.yes')}</Button><Button appearance="secondary" onClick={() => setConfirmRestore(null)}>{t('cancel')}</Button></div>}
       {error && <p className="login-error" role="alert">{error}</p>}
       {notice && <p className="people-notice">{notice}</p>}
     </Card>
   </>;
 }
-function SettingsPage({ settings, actor, onChange, onReset, onActor, onRestore }: { settings: Settings; actor: AppUser; onChange: (patch: Partial<Settings>) => void; onReset: () => void; onActor: () => void; onRestore: (raw: unknown) => string }) {
+function SettingsPage({ settings, actor, categories, onCategories, onChange, onReset, onActor, backupMeta, onBackupMeta, onRestore, onRenameCategory, onRemoveCategory, onLoadSample, sampleLoaded }: {
+  settings: Settings;
+  actor: AppUser;
+  categories: Category[];
+  onCategories: (next: Category[]) => void;
+  onChange: (patch: Partial<Settings>) => void;
+  onReset: () => void;
+  onActor: () => void;
+  backupMeta: BackupMeta;
+  onBackupMeta: (next: BackupMeta) => void;
+  onRestore: (raw: unknown) => string;
+  onRenameCategory: (from: string, to: string, kind: 'Income' | 'Expense') => void;
+  onRemoveCategory: (name: string, fallback: string, kind: 'Income' | 'Expense') => void;
+  onLoadSample: () => void;
+  sampleLoaded: boolean;
+}) {
   const { t } = useI18n();
   const accent = accentOf(settings);
   const font = fontOf(settings);
@@ -562,8 +870,10 @@ function SettingsPage({ settings, actor, onChange, onReset, onActor, onRestore }
           <option value="so">Soomaali</option>
         </Select>
       </Card>
-      {actor.role === 'admin' && <SafetyCards settings={settings} onRestore={onRestore} />}
-      {actor.role === 'admin' && <PeopleCard actorId={actor.id} onActor={onActor} />}
+      {can(actor, 'backup.manage') && <SafetyCards settings={settings} backupMeta={backupMeta} onBackupMeta={onBackupMeta} onRestore={onRestore} />}
+      {can(actor, 'category.manage') && <CategoriesCard categories={categories} onCategories={onCategories} onRename={onRenameCategory} onRemove={onRemoveCategory} />}
+      {can(actor, 'people.manage') && <PeopleCard actorId={actor.id} onActor={onActor} />}
+      {can(actor, 'settings.manage') && <>
       <Card className="report-card settings-card">
         <Text weight="semibold">{t('settings.theme')}</Text>
         <p className="muted report-note">{t('settings.themeNote')}</p>
@@ -607,8 +917,14 @@ function SettingsPage({ settings, actor, onChange, onReset, onActor, onRestore }
         <div className="motion-row"><div><Text weight="semibold">{t('settings.motion')}</Text><Text size={200} className="muted">{t('settings.motionNote')}</Text></div><Switch checked={settings.motion} onChange={(_, data) => onChange({ motion: data.checked })} aria-label={t('settings.motion')} /></div>
         <Button appearance="secondary" onClick={onReset}>{t('settings.reset')}</Button>
       </Card>
+      <Card className="report-card settings-card">
+        <Text weight="semibold">{t('demo.title')}</Text>
+        <p className="muted report-note">{t('demo.note')}</p>
+        <Button appearance="secondary" disabled={sampleLoaded} onClick={onLoadSample}>{sampleLoaded ? t('demo.loaded') : t('demo.load')}</Button>
+      </Card>
+      </>}
     </div>
-    <Card className="report-card settings-card">
+    {can(actor, 'settings.manage') && <Card className="report-card settings-card">
       <Text weight="semibold">{t('settings.preview')}</Text>
       <div className="chrome-preview" style={{ background: settings.sidebar, borderColor: settings.border, color: readableInk(settings.sidebar) }}>
         <div className="chrome-preview-bar" style={{ background: settings.titlebar, color: readableInk(settings.titlebar), borderColor: settings.border }}>
@@ -625,7 +941,7 @@ function SettingsPage({ settings, actor, onChange, onReset, onActor, onRestore }
         </div>
       </div>
       <p className="muted report-note">{(isHexColor(settings.accent) ? t('settings.custom') : t(`accent.${settings.accent}` as Key))} · {t(`font.${settings.font}` as Key)} · {settings.currency}</p>
-    </Card>
+    </Card>}
   </div>;
 }
 function ImageField({ label, hint, value, onChange }: { label: string; hint: string; value: string; onChange: (value: string) => void }) {
@@ -730,7 +1046,7 @@ function FundBars({ rows }: { rows: { name: string; income: number; expense: num
   const max = Math.max(1, ...rows.flatMap(row => [row.income, row.expense]));
   return <div className="fund-chart" role="img" aria-label={t('report.fundChart')}>{rows.map(row => <div className="fund-chart-row" key={row.name}><span>{textOf(locale, row.name)}</span><div className="fund-chart-track"><i className="income" style={{ width: `${(row.income / max) * 100}%` }} /><i className="expense" style={{ width: `${(row.expense / max) * 100}%` }} /></div><strong>{money(row.income - row.expense)}</strong><ChartTip label={textOf(locale, row.name)} income={row.income} expense={row.expense} /></div>)}</div>;
 }
-function ReportView({ funds, transactions, anchor, onAnchor, mosqueName, onExport, onLabel, onOpenFund, onEditFund }: { funds: Fund[]; transactions: Tx[]; anchor: string; onAnchor: (next: string) => void; mosqueName: string; onExport: (items: Tx[], filename: string) => void; onLabel: (label: string) => void; onOpenFund: (fund: string) => void; onEditFund: (fund: Fund) => void }) {
+function ReportView({ funds, transactions, anchor, onAnchor, mosqueName, onExport, onLabel, onOpenFund, onEditFund }: { funds: Fund[]; transactions: Tx[]; anchor: string; onAnchor: (next: string) => void; mosqueName: string; onExport: (items: Tx[], filename: string) => void; onLabel: (label: string) => void; onOpenFund: (fund: string) => void; onEditFund?: (fund: Fund) => void }) {
   const { locale, t } = useI18n();
   const [grain, setGrain] = useState<ReportGrain>('month');
   const [printChart, setPrintChart] = useState<null | 'period' | 'fund'>(null);
@@ -764,6 +1080,7 @@ function ReportView({ funds, transactions, anchor, onAnchor, mosqueName, onExpor
   return <>
     <div className="report-controls">
       <Select className="period-select" aria-label={t('report.period')} value={grain} onChange={(_, data) => setGrain(data.value as ReportGrain)}>
+        <option value="day">{t('report.daily')}</option>
         <option value="week">{t('report.week')}</option>
         <option value="month">{t('report.month')}</option>
         <option value="quarter">{t('report.quarter')}</option>
@@ -772,7 +1089,7 @@ function ReportView({ funds, transactions, anchor, onAnchor, mosqueName, onExpor
         <option value="custom">{t('report.custom')}</option>
         <option value="all">{t('report.all')}</option>
       </Select>
-      {grain === 'week' && <Input type="date" aria-label={t('report.anyDay')} value={anchor} onChange={(_, data) => { if (data.value) onAnchor(data.value); }} />}
+      {(grain === 'day' || grain === 'week') && <Input type="date" aria-label={grain === 'day' ? t('report.day') : t('report.anyDay')} value={anchor} onChange={(_, data) => { if (data.value) onAnchor(data.value); }} />}
       {grain === 'month' && <Select className="period-select" aria-label={t('month')} value={String(monthOf(anchor))} onChange={(_, data) => onAnchor(withMonth(anchor, Number(data.value)))}>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>{monthName(index + 1, locale)}</option>)}</Select>}
       {grain === 'quarter' && <Select className="period-select" aria-label={t('report.quarterLabel')} value={String(quarterOf(anchor))} onChange={(_, data) => onAnchor(withQuarter(anchor, Number(data.value)))}>{[1, 2, 3, 4].map(quarter => <option key={quarter} value={quarter}>{quarterLabel(locale, quarter)}</option>)}</Select>}
       {(grain === 'month' || grain === 'quarter' || grain === 'year') && <Select className="period-select" aria-label={t('year')} value={String(yearOf(anchor))} onChange={(_, data) => onAnchor(withYear(anchor, Number(data.value)))}>{years.map(year => <option key={year} value={year}>{digits(year, locale)}</option>)}</Select>}
@@ -823,7 +1140,7 @@ function Metric({title,value,icon,tone,note}:{title:string;value:string;icon:Rea
 function TransactionTable({ items, pageSize = 8, onEdit }: { items: Tx[]; pageSize?: number; onEdit?: (item: Tx) => void }) {
   const { locale, t } = useI18n();
   const [page, setPage] = useState(0);
-  const signature = items.map(item => item.id).join(',');
+  const signature = items.map(item => `${item.id}:${item.voidedAt ?? ''}`).join(',');
   useEffect(() => { setPage(0); }, [signature, pageSize]);
   const pages = Math.max(1, Math.ceil(items.length / pageSize));
   const current = Math.min(page, pages - 1);
@@ -832,13 +1149,14 @@ function TransactionTable({ items, pageSize = 8, onEdit }: { items: Tx[]; pageSi
   const to = Math.min(items.length, (current + 1) * pageSize);
   const numbers = pages <= 7 ? Array.from({ length: pages }, (_, index) => index) : [...new Set([0, pages - 1, current - 1, current, current + 1].filter(index => index >= 0 && index < pages))].sort((a, b) => a - b);
   return <>
-    <Table aria-label={t('nav.transactions')} className="transaction-table"><TableHeader><TableRow><TableHeaderCell>{t('col.date')}</TableHeaderCell><TableHeaderCell>{t('col.description')}</TableHeaderCell><TableHeaderCell>{t('col.fund')}</TableHeaderCell><TableHeaderCell>{t('col.by')}</TableHeaderCell><TableHeaderCell>{t('col.type')}</TableHeaderCell><TableHeaderCell className="amount-cell">{t('col.amount')}</TableHeaderCell>{onEdit && <TableHeaderCell></TableHeaderCell>}</TableRow></TableHeader><TableBody>{visible.length === 0 ? <TableRow><TableCell colSpan={onEdit ? 7 : 6}><Text className="muted">{t('empty.list')}</Text></TableCell></TableRow> : visible.map(trow => <TableRow key={trow.id}><TableCell><Text size={200}>{formatDate(trow.date, locale, 'long')}</Text></TableCell><TableCell><div className="description-cell"><span className={`tx-avatar ${trow.type === 'Income' ? 'income' : 'expense'}`}>{trow.type === 'Income' ? <ArrowDownRight24Regular /> : <ArrowUpRight24Regular />}</span><div><Text weight="semibold" size={200}>{describe(locale, trow.description)}</Text><Text size={100} className="muted">{textOf(locale, trow.category)}</Text></div></div></TableCell><TableCell><Badge appearance="outline" color="informative">{textOf(locale, trow.fund)}</Badge></TableCell><TableCell><div className="record-cell"><Text size={200}>{trow.savedBy || t('empty.dash')}</Text>{trow.updatedBy ? <Text size={100} className="muted">{t('col.updated', { name: trow.updatedBy })}</Text> : null}</div></TableCell><TableCell><Badge appearance="tint" color={trow.type === 'Income' ? 'success' : 'danger'}>{textOf(locale, trow.type)}</Badge></TableCell><TableCell className="amount-cell"><Text weight="semibold" className={trow.type === 'Income' ? 'income-text' : 'expense-text'}>{trow.type === 'Income' ? '+' : '−'}{money(trow.amount)}</Text></TableCell>{onEdit && <TableCell className="row-edit-cell"><Button appearance="subtle" className="row-edit" icon={<Edit24Regular />} onClick={() => onEdit(trow)}>{t('edit')}</Button></TableCell>}</TableRow>)}</TableBody></Table>
+    <Table aria-label={t('nav.transactions')} className="transaction-table"><TableHeader><TableRow><TableHeaderCell>{t('col.date')}</TableHeaderCell><TableHeaderCell>{t('col.description')}</TableHeaderCell><TableHeaderCell>{t('col.fund')}</TableHeaderCell><TableHeaderCell>{t('col.by')}</TableHeaderCell><TableHeaderCell>{t('col.type')}</TableHeaderCell><TableHeaderCell className="amount-cell">{t('col.amount')}</TableHeaderCell>{onEdit && <TableHeaderCell></TableHeaderCell>}</TableRow></TableHeader><TableBody>{visible.length === 0 ? <TableRow><TableCell colSpan={onEdit ? 7 : 6}><Text className="muted">{t('empty.list')}</Text></TableCell></TableRow> : visible.map(trow => <TableRow key={trow.id} className={trow.voidedAt ? 'tx-voided' : undefined}><TableCell><Text size={200}>{formatDate(trow.date, locale, 'long')}</Text></TableCell><TableCell><div className="description-cell"><span className={`tx-avatar ${trow.type === 'Income' ? 'income' : 'expense'}`}>{trow.type === 'Income' ? <ArrowDownRight24Regular /> : <ArrowUpRight24Regular />}</span><div><Text weight="semibold" size={200}>{describe(locale, trow.description)}</Text><Text size={100} className="muted">{textOf(locale, trow.category)}{trow.voidedAt ? ` · ${t('tx.voided')}` : ''}</Text>{trow.voidedBy ? <Text size={100} className="muted">{t('tx.voidedBy', { name: trow.voidedBy })}</Text> : null}</div></div></TableCell><TableCell><Badge appearance="outline" color="informative">{textOf(locale, trow.fund)}</Badge></TableCell><TableCell><div className="record-cell"><Text size={200}>{trow.savedBy || t('empty.dash')}</Text>{trow.updatedBy ? <Text size={100} className="muted">{t('col.updated', { name: trow.updatedBy })}</Text> : null}</div></TableCell><TableCell><Badge appearance="tint" color={trow.voidedAt ? 'warning' : trow.type === 'Income' ? 'success' : 'danger'}>{trow.voidedAt ? t('tx.voided') : textOf(locale, trow.type)}</Badge></TableCell><TableCell className="amount-cell"><Text weight="semibold" className={trow.type === 'Income' ? 'income-text' : 'expense-text'}>{trow.type === 'Income' ? '+' : '−'}{money(trow.amount)}</Text></TableCell>{onEdit && <TableCell className="row-edit-cell">{trow.voidedAt ? null : <Button appearance="subtle" className="row-edit" icon={<Edit24Regular />} onClick={() => onEdit(trow)}>{t('edit')}</Button>}</TableCell>}</TableRow>)}</TableBody></Table>
     {items.length > pageSize && <div className="pager"><span className="pager-status">{t('pager.status', { from: digits(from, locale), to: digits(to, locale), count: digits(items.length, locale) })}</span><Button appearance="subtle" disabled={current === 0} onClick={() => setPage(current - 1)}>{t('pager.prev')}</Button>{numbers.map((number, index) => <React.Fragment key={number}>{index > 0 && number - numbers[index - 1] > 1 && <span className="pager-gap">…</span>}<button type="button" className={`pager-btn ${number === current ? 'active' : ''}`} aria-current={number === current ? 'page' : undefined} onClick={() => setPage(number)}>{digits(number + 1, locale)}</button></React.Fragment>)}<Button appearance="subtle" disabled={current >= pages - 1} onClick={() => setPage(current + 1)}>{t('pager.next')}</Button></div>}
   </>;
 }
 function FundSummary({funds,transactions,detailed=false,onOpen,onEdit}:{funds:Fund[];transactions:Tx[];detailed?:boolean;onOpen?:(fund:string)=>void;onEdit?:(fund:Fund)=>void}) {
   const { locale, t } = useI18n();
-  return <div className={`fund-list ${detailed?'detailed':''}`}>{funds.map(fund=>{const income=transactions.filter(item=>item.fund===fund.name&&item.type==='Income').reduce((s,item)=>s+item.amount,0);const expense=transactions.filter(item=>item.fund===fund.name&&item.type==='Expense').reduce((s,item)=>s+item.amount,0);const balance=income-expense;const names=[...new Set(transactions.filter(item=>item.fund===fund.name).flatMap(item=>[item.savedBy,item.updatedBy].filter((name): name is string => Boolean(name))))];return <div className={`fund-item${onOpen?' fund-open':''}`} key={fund.name} title={onOpen?t('funds.open',{name:textOf(locale,fund.name)}):undefined} onDoubleClick={()=>onOpen?.(fund.name)}><div className="fund-top"><span className="fund-color" style={{background:fund.color}}/><span className="fund-name">{textOf(locale,fund.name)}</span><strong>{money(balance)}</strong>{onEdit && <button type="button" className="fund-edit" onClick={event => { event.stopPropagation(); onEdit(fund); }} onDoubleClick={event => event.stopPropagation()}>{t('edit')}</button>}</div><div className="fund-track"><div style={{width:`${Math.min(100,Math.max(5,(income?balance/income:0)*100))}%`,background:fund.color}}/></div>{detailed && fund.note && <p className="fund-desc">{fundNote(locale,fund.name,fund.note)}</p>}{detailed&&<div className="fund-meta"><span>{t('meta.income',{amount:money(income)})}</span><span>{t('meta.expense',{amount:money(expense)})}</span></div>}{detailed&&<div className="fund-meta"><span>{t('meta.by',{names:names.join(', ') || t('empty.dash')})}</span></div>}</div>})}</div>;
+  const live = transactions.filter(item => !item.voidedAt);
+  return <div className={`fund-list ${detailed?'detailed':''}`}>{funds.map(fund=>{const income=live.filter(item=>item.fund===fund.name&&item.type==='Income').reduce((s,item)=>s+item.amount,0);const expense=live.filter(item=>item.fund===fund.name&&item.type==='Expense').reduce((s,item)=>s+item.amount,0);const balance=income-expense;const names=[...new Set(live.filter(item=>item.fund===fund.name).flatMap(item=>[item.savedBy,item.updatedBy].filter((name): name is string => Boolean(name))))];return <div className={`fund-item${onOpen?' fund-open':''}`} key={fund.name} title={onOpen?t('funds.open',{name:textOf(locale,fund.name)}):undefined} onDoubleClick={()=>onOpen?.(fund.name)}><div className="fund-top"><span className="fund-color" style={{background:fund.color}}/><span className="fund-name">{textOf(locale,fund.name)}</span><strong>{money(balance)}</strong>{onEdit && <button type="button" className="fund-edit" onClick={event => { event.stopPropagation(); onEdit(fund); }} onDoubleClick={event => event.stopPropagation()}>{t('edit')}</button>}</div><div className="fund-track"><div style={{width:`${Math.min(100,Math.max(5,(income?balance/income:0)*100))}%`,background:fund.color}}/></div>{detailed && fund.note && <p className="fund-desc">{fundNote(locale,fund.name,fund.note)}</p>}{detailed&&<div className="fund-meta"><span>{t('meta.income',{amount:money(income)})}</span><span>{t('meta.expense',{amount:money(expense)})}</span></div>}{detailed&&<div className="fund-meta"><span>{t('meta.by',{names:names.join(', ') || t('empty.dash')})}</span></div>}</div>})}</div>;
 }
 function MonthPicker({ anchor, years, onChange }: { anchor: string; years: number[]; onChange: (next: string) => void }) {
   const { locale, t } = useI18n();
@@ -847,10 +1165,11 @@ function MonthPicker({ anchor, years, onChange }: { anchor: string; years: numbe
 function FundDetail({fund,funds,transactions,onBack,period,onEdit,onEditFund}:{fund:string;funds:Fund[];transactions:Tx[];onBack:()=>void;period?:string;onEdit?:(item:Tx)=>void;onEditFund?:(fund:Fund)=>void}) {
   const { locale, t } = useI18n();
   const meta = funds.find(item => item.name === fund);
-  const items = transactions.filter(t => t.fund === fund);
-  const income = items.filter(t => t.type === 'Income').reduce((sum, t) => sum + t.amount, 0);
-  const expense = items.filter(t => t.type === 'Expense').reduce((sum, t) => sum + t.amount, 0);
-  const categories = [...items.reduce((map, t) => { const row = map.get(t.category) ?? { income: 0, expense: 0 }; if (t.type === 'Income') row.income += t.amount; else row.expense += t.amount; map.set(t.category, row); return map; }, new Map<string, { income: number; expense: number }>()).entries()].map(([name, row]) => ({ name, ...row })).sort((a, b) => (b.income + b.expense) - (a.income + a.expense));
+  const items = transactions.filter(row => row.fund === fund);
+  const live = items.filter(row => !row.voidedAt);
+  const income = live.filter(row => row.type === 'Income').reduce((sum, row) => sum + row.amount, 0);
+  const expense = live.filter(row => row.type === 'Expense').reduce((sum, row) => sum + row.amount, 0);
+  const categories = [...live.reduce((map, row) => { const next = map.get(row.category) ?? { income: 0, expense: 0 }; if (row.type === 'Income') next.income += row.amount; else next.expense += row.amount; map.set(row.category, next); return map; }, new Map<string, { income: number; expense: number }>()).entries()].map(([name, row]) => ({ name, ...row })).sort((a, b) => (b.income + b.expense) - (a.income + a.expense));
   return <div className="fund-detail-page">
     <div className="fund-detail-tools"><Button appearance="subtle" className="fund-back" onClick={onBack}>{t('funds.all')}</Button>{meta && onEditFund && <Button appearance="secondary" icon={<Edit24Regular />} onClick={() => onEditFund(meta)}>{t('funds.edit')}</Button>}</div>
     <p className="muted fund-detail-note"><span className="fund-color" style={{background:meta?.color}}/><span className="fund-desc">{period ? `${period} · ` : ''}{meta ? fundNote(locale, meta.name, meta.note) : t('funds.ledger', { name: textOf(locale, fund) })}</span></p>
@@ -858,7 +1177,7 @@ function FundDetail({fund,funds,transactions,onBack,period,onEdit,onEditFund}:{f
       <Metric title={t('report.income')} value={money(income)} icon={<ArrowDownRight24Regular/>} tone="green" note={t('metric.fundIncome')} />
       <Metric title={t('report.expenses')} value={money(expense)} icon={<ArrowUpRight24Regular/>} tone="orange" note={t('metric.fundExpense')} />
       <Metric title={t('metric.balance')} value={money(income - expense)} icon={<Wallet24Regular/>} tone="blue" note={t('metric.balanceNote')} />
-      <Metric title={t('metric.count')} value={digits(items.length, locale)} icon={<ReceiptMoney24Regular/>} tone="purple" note={t('metric.fundCount')} />
+      <Metric title={t('metric.count')} value={digits(live.length, locale)} icon={<ReceiptMoney24Regular/>} tone="purple" note={t('metric.fundCount')} />
     </section>
     <section className="content-grid">
       <Card className="ledger-card"><CardHeader header={<div className="card-title"><div><Text weight="semibold">{t('funds.ledger', { name: textOf(locale, fund) })}</Text><Text size={200} className="muted">{items.length === 0 ? t('funds.ledgerEmpty') : t('funds.ledgerNote')}</Text></div></div>} />{items.length === 0 ? <p className="muted fund-empty">{t('funds.none')}</p> : <TransactionTable items={items} onEdit={onEdit} />}</Card>

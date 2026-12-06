@@ -676,15 +676,11 @@ code {
   .preview { margin-top: -2.4rem; }
 }
 
-html[dir="rtl"] .hero-content {
-  padding-inline-start: 0;
-  padding-inline-end: clamp(1.25rem, 5vw, 3.5rem);
-}
-
-html[dir="rtl"] .hero-slogan,
-html[dir="rtl"] .lede {
-  padding-inline-start: 0;
-  padding-inline-end: 0.15rem;
+html[lang="ar"] .hero-slogan {
+  min-height: 2.9em;
+  padding-inline: 0.35rem;
+  padding-block: 0.2rem;
+  line-height: 1.45;
 }
 
 @media (prefers-reduced-motion: reduce) {

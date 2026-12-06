@@ -1,6 +1,6 @@
 {
   "name": "mosque-accountant",
-  "version": "1.0.1",
+  "version": "1.0.4",
   "private": true,
   "description": "Mosque bookkeeping desktop app built with Electron, React, and Fluent UI",
   "author": "MayleSoft",
@@ -14,7 +14,8 @@
     "pack:win": "npm run build && electron-builder --win dir",
     "bump:version": "node scripts/bump-version.js",
     "ship": "npm run bump:version && npm run pack:win && npm --prefix MayleSoft-Installer run dist",
-    "upload:installer": "node scripts/upload_installer_blob.js"
+    "upload:installer": "node scripts/upload_installer_blob.js",
+    "test": "vitest run"
   },
   "build": {
     "appId": "com.maylesoft.mosqueaccountant",
@@ -44,7 +45,11 @@
           ]
         }
       ],
-      "icon": "build/icon.ico"
+      "icon": "build/icon.ico",
+      "signingHashAlgorithms": [
+        "sha256"
+      ],
+      "rfc3161TimeStampServer": "http://timestamp.digicert.com"
     },
     "asar": true,
     "npmRebuild": false
@@ -64,6 +69,7 @@
     "react-dom": "^18.3.1",
     "typescript": "^5.7.2",
     "vite": "^6.0.5",
+    "vitest": "^3.2.4",
     "wait-on": "^8.0.1",
     "xlsx": "^0.18.5"
   }

@@ -1,8 +1,29 @@
-import { app, BrowserWindow, Menu, ipcMain, nativeImage, screen, type Rectangle } from 'electron';
+import { app, BrowserWindow, Menu, dialog, ipcMain, nativeImage, net, screen, shell, type Rectangle } from 'electron';
 import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
+import { encryptedStorePath, loadEncryptedStore, saveEncryptedStore } from './store';
 
 const HEX = /^#[0-9a-f]{6}$/i;
+const UPDATE_FEED_URL =
+  process.env.MOSQUE_UPDATE_FEED_URL ||
+  'https://ndlusjtskjlzjn0c.public.blob.vercel-storage.com/downloads/mosque-accountant/latest.json';
+
+function parseSemver(value: string): [number, number, number] | null {
+  const match = String(value).trim().match(/^(\d+)\.(\d+)\.(\d+)$/);
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function isNewerVersion(remote: string, local: string): boolean {
+  const a = parseSemver(remote);
+  const b = parseSemver(local);
+  if (!a || !b) return false;
+  for (let i = 0; i < 3; i += 1) {
+    if (a[i] > b[i]) return true;
+    if (a[i] < b[i]) return false;
+  }
+  return false;
+}
 
 function appIconPath() {
   if (app.isPackaged) {
@@ -103,6 +124,80 @@ function keepTaskbarVisible(win: BrowserWindow) {
   win.on('closed', () => screen.removeListener('display-metrics-changed', onMetrics));
 }
 ipcMain.handle('support-mode', () => supportMode());
+ipcMain.handle('app-version', () => app.getVersion());
+ipcMain.handle('check-update', async (event) => {
+  if (event.sender.isDestroyed() || supportMode()) {
+    return { available: false, current: app.getVersion() };
+  }
+  try {
+    const res = await net.fetch(UPDATE_FEED_URL, { cache: 'no-store' });
+    if (!res.ok) return { available: false, current: app.getVersion() };
+    const cfg = (await res.json()) as {
+      version?: unknown;
+      downloadUrl?: unknown;
+      url?: unknown;
+      fileName?: unknown;
+    };
+    const version = typeof cfg.version === 'string' ? cfg.version.trim() : '';
+    const downloadUrl =
+      (typeof cfg.downloadUrl === 'string' && cfg.downloadUrl.trim()) ||
+      (typeof cfg.url === 'string' && cfg.url.trim()) ||
+      '';
+    const fileName = typeof cfg.fileName === 'string' ? cfg.fileName.trim() : '';
+    const current = app.getVersion();
+    if (!version || !downloadUrl || !/^https:\/\//i.test(downloadUrl) || !isNewerVersion(version, current)) {
+      return { available: false, current, version, downloadUrl, fileName };
+    }
+    return { available: true, current, version, downloadUrl, fileName };
+  } catch {
+    return { available: false, current: app.getVersion() };
+  }
+});
+ipcMain.handle('open-external', async (event, url: unknown) => {
+  if (event.sender.isDestroyed() || typeof url !== 'string' || !/^https:\/\//i.test(url)) return false;
+  await shell.openExternal(url);
+  return true;
+});
+ipcMain.handle('store-load', async (event) => {
+  if (event.sender.isDestroyed()) return {};
+  return loadEncryptedStore();
+});
+ipcMain.handle('store-save', async (event, data: unknown) => {
+  if (event.sender.isDestroyed() || !data || typeof data !== 'object' || Array.isArray(data)) return false;
+  const next: Record<string, string> = {};
+  for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
+    if (typeof key === 'string' && key.startsWith('mosque-accountant') && typeof value === 'string' && value.length <= 8_000_000) {
+      next[key] = value;
+    }
+  }
+  await saveEncryptedStore(next);
+  return true;
+});
+ipcMain.handle('store-path', async (event) => {
+  if (event.sender.isDestroyed()) return '';
+  return encryptedStorePath();
+});
+ipcMain.handle('save-backup-file', async (event, payload: unknown) => {
+  if (event.sender.isDestroyed() || !payload || typeof payload !== 'object') return '';
+  const body = payload as { name?: unknown; json?: unknown };
+  const name = typeof body.name === 'string' ? body.name.replace(/[<>:"/\\|?*\u0000]/g, '_').slice(0, 120) : '';
+  const json = typeof body.json === 'string' ? body.json : '';
+  if (!name || !json || json.length > 20_000_000) return '';
+  const suggested = path.join(app.getPath('documents'), name.endsWith('.json') ? name : `${name}.json`);
+  const owner = BrowserWindow.fromWebContents(event.sender);
+  const picked = await (owner
+    ? dialog.showSaveDialog(owner, {
+        defaultPath: suggested,
+        filters: [{ name: 'JSON', extensions: ['json'] }]
+      })
+    : dialog.showSaveDialog({
+        defaultPath: suggested,
+        filters: [{ name: 'JSON', extensions: ['json'] }]
+      }));
+  if (picked.canceled || !picked.filePath) return '';
+  await fs.writeFile(picked.filePath, json, 'utf8');
+  return picked.filePath;
+});
 function recoveryNotePath() {
   return path.join(app.getPath('documents'), 'Mosque-Accountant-recovery.txt');
 }
@@ -121,6 +216,15 @@ ipcMain.handle('save-recovery-note', async (event, text: unknown) => {
   await fs.mkdir(path.dirname(file), { recursive: true });
   await fs.writeFile(file, `\uFEFF${body}\n`, 'utf8');
   return file;
+});
+ipcMain.handle('clear-recovery-note', async (event) => {
+  if (event.sender.isDestroyed()) return false;
+  try {
+    await fs.unlink(recoveryNotePath());
+    return true;
+  } catch {
+    return false;
+  }
 });
 ipcMain.on('set-chrome', (event, payload: { titleBar?: unknown; symbol?: unknown; icon?: unknown }) => {
   const win = BrowserWindow.fromWebContents(event.sender);

@@ -3,19 +3,19 @@ import { Eye24Regular, EyeOff24Regular, LockClosed24Regular, Person24Regular } f
 import { LOCALES, digits, formatDate, phrase, type Key, type Locale } from './i18n';
 import { LicensePanel } from './LicensePanel';
 import { daysLeft, readInstall, trialSpan } from './license';
-import { recoveryFileExists, saveRecoveryFile } from './recoveryFile';
-import { hashSecret, makeRecoveryCode, normalizeRecoveryCode, passwordSecret, readRecoveryHash, verifySecret, writeRecoveryHash } from './vault';
+import { clearRecoveryFile, saveRecoveryFile } from './recoveryFile';
+import { getItem, removeItem, setItem } from './store';
+import { hashSecret, makeRecoveryCode, makeTempPassword, normalizeRecoveryCode, passwordSecret, readRecoveryHash, verifySecret, writeRecoveryHash } from './vault';
 import loginHeroUrl from './assets/login-hero.jpg';
 
 const USERS_KEY = 'mosque-accountant-users';
 const LEGACY_KEY = 'mosque-accountant-login';
 const SESSION_KEY = 'mosque-accountant-session';
 const SLOGAN_MS = 5400;
+const MIN_PASSWORD = 8;
 
 export type Role = 'admin' | 'member';
 export type AppUser = { id: string; name: string; hash: string; role: Role; mustChangePassword?: boolean };
-const TEMP_NAME = 'admin';
-const TEMP_PASSWORD = 'admin123';
 
 const SLOGANS = [0, 1, 2, 3] as const;
 
@@ -28,26 +28,26 @@ function validUser(value: unknown): value is AppUser {
 
 export function readUsers(): AppUser[] {
   try {
-    const stored = localStorage.getItem(USERS_KEY);
+    const stored = getItem(USERS_KEY);
     if (stored) {
       const parsed = JSON.parse(stored) as unknown;
       if (Array.isArray(parsed)) return parsed.filter(validUser);
     }
   } catch { /* fall through to the older single sign-in */ }
   try {
-    const legacy = localStorage.getItem(LEGACY_KEY);
+    const legacy = getItem(LEGACY_KEY);
     if (!legacy) return [];
     const parsed = JSON.parse(legacy) as { name?: string; hash?: string };
     if (!parsed || typeof parsed.name !== 'string' || typeof parsed.hash !== 'string' || !parsed.hash) return [];
     const admin: AppUser = { id: crypto.randomUUID(), name: parsed.name, hash: parsed.hash, role: 'admin' };
-    localStorage.setItem(USERS_KEY, JSON.stringify([admin]));
-    localStorage.removeItem(LEGACY_KEY);
+    setItem(USERS_KEY, JSON.stringify([admin]));
+    removeItem(LEGACY_KEY);
     return [admin];
   } catch { return []; }
 }
 
 function writeUsers(users: AppUser[]) {
-  localStorage.setItem(USERS_KEY, JSON.stringify(users));
+  setItem(USERS_KEY, JSON.stringify(users));
 }
 
 async function storePassword(name: string, password: string) {
@@ -71,7 +71,7 @@ export function endSession() {
 export async function addPerson(name: string, password: string, role: Role): Promise<string> {
   const trimmed = name.trim();
   if (!trimmed) return 'err.name';
-  if (password.length < 4) return 'err.short';
+  if (password.length < MIN_PASSWORD) return 'err.short';
   const users = readUsers();
   if (users.some(user => user.name.toLowerCase() === trimmed.toLowerCase())) return 'err.taken';
   const hash = await storePassword(trimmed, password);
@@ -86,7 +86,7 @@ export async function updatePerson(id: string, name: string, password: string, r
   const current = users.find(user => user.id === id);
   if (!current) return 'err.gone';
   if (users.some(user => user.id !== id && user.name.toLowerCase() === trimmed.toLowerCase())) return 'err.taken';
-  if (password && password.length < 4) return 'err.short';
+  if (password && password.length < MIN_PASSWORD) return 'err.short';
   if (trimmed !== current.name && !password) return 'err.renamePassword';
   if (current.role === 'admin' && role !== 'admin' && users.filter(user => user.role === 'admin').length === 1) return 'err.lastAdmin';
   const hash = password ? await storePassword(trimmed, password) : current.hash;
@@ -122,7 +122,10 @@ export function LoginScreen({ mosqueName, icon, motion, locale, onLocale, onEnte
   const [recoveryPath, setRecoveryPath] = useState('');
   const [recoveryFileError, setRecoveryFileError] = useState(false);
   const [resetDone, setResetDone] = useState(false);
+  const [tempPassword, setTempPassword] = useState('');
+  const [tempName, setTempName] = useState('');
   const [renewing, setRenewing] = useState<AppUser | null>(null);
+  const [renewTemp, setRenewTemp] = useState('');
   const [licenseOpen, setLicenseOpen] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
   const install = readInstall();
@@ -139,12 +142,17 @@ export function LoginScreen({ mosqueName, icon, motion, locale, onLocale, onEnte
   const issueRecovery = async (admin: AppUser, keepPeople: boolean) => {
     const code = makeRecoveryCode();
     const recoveryHash = await hashSecret(code);
-    const file = await saveRecoveryFile(locale, code);
-    if (file && keepPeople) writeRecoveryHash(recoveryHash);
-    setRecoveryPath(file);
-    setRecoveryFileError(!file);
+    setRecoveryPath('');
+    setRecoveryFileError(false);
     setPending({ admin, code, recoveryHash, keepPeople });
     setSavedKey(false);
+  };
+
+  const saveNote = async () => {
+    if (!pending) return;
+    const file = await saveRecoveryFile(locale, pending.code);
+    setRecoveryPath(file);
+    setRecoveryFileError(!file);
   };
 
   useEffect(() => {
@@ -156,12 +164,10 @@ export function LoginScreen({ mosqueName, icon, motion, locale, onLocale, onEnte
       const code = makeRecoveryCode();
       const recoveryHash = await hashSecret(code);
       if (!live) return;
-      const file = await saveRecoveryFile(locale, code);
-      if (!live) return;
-      if (file) writeRecoveryHash(recoveryHash);
-      setRecoveryPath(file);
-      setRecoveryFileError(!file);
+      setRecoveryPath('');
+      setRecoveryFileError(false);
       setPending({ admin, code, recoveryHash, keepPeople: true });
+      setSavedKey(false);
     })();
     return () => { live = false; };
   }, [forceEnroll]);
@@ -186,14 +192,15 @@ export function LoginScreen({ mosqueName, icon, motion, locale, onLocale, onEnte
     event.preventDefault();
     if (pending || resetDone) return;
     if (renewing) {
-      if (password.length < 4) { fail('err.short'); return; }
-      if (password === TEMP_PASSWORD) { fail('err.tempPassword'); return; }
+      if (password.length < MIN_PASSWORD) { fail('err.short'); return; }
+      if (renewTemp && password === renewTemp) { fail('err.tempPassword'); return; }
       if (password !== confirm) { fail('err.mismatch'); return; }
       setBusy(true);
       try {
         const hash = await storePassword(renewing.name, password);
         const usersNow = readUsers();
         writeUsers(usersNow.map(user => user.id === renewing.id ? { ...user, hash, mustChangePassword: false } : user));
+        setRenewTemp('');
         sessionStorage.setItem(SESSION_KEY, renewing.id);
         onEnter();
       } catch {
@@ -212,14 +219,13 @@ export function LoginScreen({ mosqueName, icon, motion, locale, onLocale, onEnte
         const usersNow = readUsers();
         const target = usersNow.find(user => user.role === 'admin');
         if (!target) { fail('err.notAdmin'); setBusy(false); return; }
-        const hash = await storePassword(TEMP_NAME, TEMP_PASSWORD);
-        writeUsers(usersNow.map(user => {
-          if (user.id === target.id) return { ...user, name: TEMP_NAME, hash, mustChangePassword: true };
-          if (user.name.trim().toLowerCase() === TEMP_NAME) return { ...user, name: `${user.name.trim()} 2` };
-          return user;
-        }));
+        const once = makeTempPassword();
+        const hash = await storePassword(target.name, once);
+        writeUsers(usersNow.map(user => user.id === target.id ? { ...user, hash, mustChangePassword: true } : user));
         setUsers(readUsers());
-        setName(TEMP_NAME);
+        setName(target.name);
+        setTempName(target.name);
+        setTempPassword(once);
         setPassword('');
         setConfirm('');
         setRecovery('');
@@ -234,7 +240,7 @@ export function LoginScreen({ mosqueName, icon, motion, locale, onLocale, onEnte
     }
     const trimmed = name.trim();
     if (!trimmed) { fail('err.yourName'); return; }
-    if (password.length < 4) { fail('err.short'); return; }
+    if (password.length < MIN_PASSWORD) { fail('err.short'); return; }
     if (creating && password !== confirm) { fail('err.mismatch'); return; }
     if (daysLeft(install) < 0) { setLicenseOpen(true); fail('license.expired'); return; }
     setBusy(true);
@@ -258,12 +264,13 @@ export function LoginScreen({ mosqueName, icon, motion, locale, onLocale, onEnte
       }
       if (match.mustChangePassword) {
         setRenewing(match);
+        setRenewTemp(password);
         setPassword('');
         setConfirm('');
         setBusy(false);
         return;
       }
-      if (match.role === 'admin' && (!readRecoveryHash() || !await recoveryFileExists())) {
+      if (match.role === 'admin' && !readRecoveryHash()) {
         await issueRecovery(match, true);
         setBusy(false);
         return;
@@ -280,6 +287,9 @@ export function LoginScreen({ mosqueName, icon, motion, locale, onLocale, onEnte
     if (!pending || !savedKey) return;
     if (!pending.keepPeople) writeUsers([pending.admin]);
     writeRecoveryHash(pending.recoveryHash);
+    void clearRecoveryFile().then(() => {
+      setRecoveryPath('');
+    });
     sessionStorage.setItem(SESSION_KEY, pending.admin.id);
     onEnter();
   };
@@ -312,14 +322,18 @@ export function LoginScreen({ mosqueName, icon, motion, locale, onLocale, onEnte
           <p className="login-card-note">{t(pending.keepPeople ? 'login.recoveryLate' : 'login.recoveryShow')}</p>
           <div className="install-line"><span>{t('login.installId')}</span><code>{install.id}</code><button type="button" onClick={() => { void navigator.clipboard.writeText(install.id).then(() => setCopiedId(true)).catch(() => setCopiedId(false)); }}>{copiedId ? t('recovery.copied') : t('recovery.copy')}</button></div>
           <p className="recovery-key">{pending.code}</p>
+          <p className="login-card-note">{t('login.recoveryNoFile')}</p>
           {recoveryPath ? <p className="login-card-note">{t('login.recoverySavedTo', { path: recoveryPath })}</p> : recoveryFileError ? <p className="login-error" role="alert">{t('login.recoverySaveFailed')}</p> : null}
           <button className="login-alt" type="button" onClick={() => { void navigator.clipboard.writeText(pending.code).then(() => setCopiedKey(true)).catch(() => setCopiedKey(false)); }}>{copiedKey ? t('recovery.copied') : t('recovery.copy')}</button>
+          <button className="login-alt" type="button" onClick={() => { void saveNote(); }}>{t('login.recoverySaveOptional')}</button>
           <label className="recovery-ack"><input type="checkbox" checked={savedKey} onChange={event => setSavedKey(event.target.checked)} />{t('login.recoverySaved')}</label>
           <button className="login-submit" type="button" disabled={!savedKey} onClick={finishSetup}>{t('login.continue')}</button>
         </> : resetDone ? <>
           <h1>{t('login.reset')}</h1>
-          <p className="login-card-note">{t('login.resetDone')}</p>
-          <button className="login-submit" type="button" onClick={() => setResetDone(false)}>{t('login.backToSignIn')}</button>
+          <p className="login-card-note">{t('login.resetDone', { name: tempName, password: tempPassword })}</p>
+          <p className="recovery-key">{tempPassword}</p>
+          <button className="login-alt" type="button" onClick={() => { void navigator.clipboard.writeText(tempPassword).then(() => setCopiedKey(true)).catch(() => setCopiedKey(false)); }}>{copiedKey ? t('recovery.copied') : t('recovery.copy')}</button>
+          <button className="login-submit" type="button" onClick={() => { setResetDone(false); setTempPassword(''); }}>{t('login.backToSignIn')}</button>
         </> : renewing ? <>
           <h1>{t('login.setPassword')}</h1>
           <p className="login-card-note">{t('login.tempHint')}</p>

@@ -1,4 +1,5 @@
 import { normalizeInstallId } from './license';
+import { getItem, setItem } from './store';
 import { normalizeRecoveryCode } from './vault';
 
 const REGISTRY_KEY = 'mosque-accountant-support-registry';
@@ -15,7 +16,7 @@ function validRecord(value: unknown): value is SupportRecord {
 
 export function readRegistry(): SupportRecord[] {
   try {
-    const stored = localStorage.getItem(REGISTRY_KEY);
+    const stored = getItem(REGISTRY_KEY);
     if (!stored) return [];
     const parsed = JSON.parse(stored) as RegistryFile;
     if (!parsed || !Array.isArray(parsed.records)) return [];
@@ -30,7 +31,7 @@ export function readRegistry(): SupportRecord[] {
 
 function writeRegistry(records: SupportRecord[]) {
   const file: RegistryFile = { app: 'mosque-accountant-support', version: 1, records };
-  localStorage.setItem(REGISTRY_KEY, JSON.stringify(file));
+  setItem(REGISTRY_KEY, JSON.stringify(file));
 }
 
 export function saveRecord(installId: string, recoveryKey: string, note: string) {

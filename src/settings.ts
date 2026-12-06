@@ -1,5 +1,6 @@
 import { webLightTheme } from '@fluentui/react-components';
 import { isLocale, phrase, type Locale } from './i18n';
+import { getItem, setItem } from './store';
 import appIconUrl from './assets/app-icon.png';
 
 declare global {
@@ -8,8 +9,22 @@ declare global {
       platform: string;
       supportMode?: boolean;
       isSupportMode?: () => Promise<boolean>;
+      getVersion?: () => Promise<string>;
+      checkUpdate?: () => Promise<{
+        available: boolean;
+        current?: string;
+        version?: string;
+        downloadUrl?: string;
+        fileName?: string;
+      }>;
+      openExternal?: (url: string) => Promise<boolean>;
+      loadStore?: () => Promise<Record<string, string>>;
+      saveStore?: (data: Record<string, string>) => Promise<boolean>;
+      storePath?: () => Promise<string>;
+      saveBackupFile?: (name: string, json: string) => Promise<string>;
       setChrome?: (payload: { titleBar: string; symbol: string; icon: string }) => void;
       saveRecoveryNote?: (text: string) => Promise<string>;
+      clearRecoveryNote?: () => Promise<boolean>;
       recoveryFileStatus?: () => Promise<boolean>;
     };
   }
@@ -114,7 +129,7 @@ export function fontOf(settings: Settings) {
 
 export function loadSettings(): Settings {
   try {
-    const stored = localStorage.getItem(KEY);
+    const stored = getItem(KEY);
     if (!stored) return DEFAULT_SETTINGS;
     const loaded = normalize({ ...DEFAULT_SETTINGS, ...JSON.parse(stored) });
     if (!loaded.mosqueName.trim()) loaded.mosqueName = DEFAULT_SETTINGS.mosqueName;
@@ -144,7 +159,7 @@ export function normalize(value: Settings): Settings {
 
 export function rememberSettings(settings: Settings) {
   active = settings;
-  try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch { /* appearance still applies for this session */ }
+  try { setItem(KEY, JSON.stringify(settings)); } catch { /* appearance still applies for this session */ }
   const root = document.documentElement;
   const accent = accentOf(settings);
   const font = fontOf(settings);

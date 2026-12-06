@@ -1,6 +1,9 @@
+import { getItem, removeItem, setItem } from './store';
+
 const USERS_KEY = 'mosque-accountant-users';
 const TX_KEY = 'mosque-accountant-tx';
 const FUNDS_KEY = 'mosque-accountant-funds';
+const CATEGORIES_KEY = 'mosque-accountant-categories';
 const SETTINGS_KEY = 'mosque-accountant-settings';
 const RECOVERY_KEY = 'mosque-accountant-recovery';
 const ITERATIONS = 210_000;
@@ -18,19 +21,36 @@ export type LedgerRow = {
   amount: number;
   savedBy?: string;
   updatedBy?: string;
+  voidedAt?: string;
+  voidedBy?: string;
 };
 export type FundRow = { name: string; color: string; note: string };
+export type CategoryRow = { name: string; type: 'Income' | 'Expense' };
 
-type BackupFile = {
+export type BackupFile = {
   app: 'mosque-accountant';
   version: 1;
   exportedAt: string;
   transactions: LedgerRow[];
   funds: FundRow[];
+  categories?: CategoryRow[];
   people: AppUser[];
   settings: Record<string, unknown>;
   recovery: string | null;
 };
+
+export type EncryptedBackupFile = {
+  app: 'mosque-accountant';
+  format: 'encrypted';
+  version: 1;
+  exportedAt: string;
+  iterations: number;
+  salt: string;
+  iv: string;
+  ciphertext: string;
+};
+
+const BACKUP_KDF_ITERS = 210_000;
 
 function bytesToB64(bytes: Uint8Array) {
   let binary = '';
@@ -95,6 +115,12 @@ export function makeRecoveryCode() {
   return [0, 4, 8, 12].map(start => chars.slice(start, start + 4).join('')).join('-');
 }
 
+/** One-time temporary sign-in password after recovery reset. */
+export function makeTempPassword() {
+  const bytes = crypto.getRandomValues(new Uint8Array(10));
+  return [...bytes].map(byte => ALPHABET[byte % ALPHABET.length]).join('');
+}
+
 export function normalizeRecoveryCode(value: string) {
   const raw = value.toUpperCase().replace(/[^A-Z2-9]/g, '');
   if (raw.length !== 16) return value.trim();
@@ -103,7 +129,7 @@ export function normalizeRecoveryCode(value: string) {
 
 export function readRecoveryHash() {
   try {
-    const stored = localStorage.getItem(RECOVERY_KEY);
+    const stored = getItem(RECOVERY_KEY);
     if (!stored) return '';
     const parsed = JSON.parse(stored) as { hash?: unknown };
     return typeof parsed.hash === 'string' && isSlowHash(parsed.hash) ? parsed.hash : '';
@@ -111,7 +137,7 @@ export function readRecoveryHash() {
 }
 
 export function writeRecoveryHash(hash: string) {
-  localStorage.setItem(RECOVERY_KEY, JSON.stringify({ hash }));
+  setItem(RECOVERY_KEY, JSON.stringify({ hash }));
 }
 
 function validUser(value: unknown): value is AppUser {
@@ -130,6 +156,8 @@ function cleanTx(value: unknown): LedgerRow | null {
   const next: LedgerRow = { id: row.id, date: row.date, type: row.type, category: row.category, description: row.description, fund: row.fund, amount: row.amount };
   if (typeof row.savedBy === 'string') next.savedBy = row.savedBy;
   if (typeof row.updatedBy === 'string') next.updatedBy = row.updatedBy;
+  if (typeof row.voidedAt === 'string') next.voidedAt = row.voidedAt;
+  if (typeof row.voidedBy === 'string') next.voidedBy = row.voidedBy;
   return next;
 }
 
@@ -142,9 +170,17 @@ function cleanFund(value: unknown): FundRow | null {
   return { name: fund.name.trim(), color: fund.color.toLowerCase(), note: fund.note };
 }
 
+function cleanCategory(value: unknown): CategoryRow | null {
+  if (!value || typeof value !== 'object') return null;
+  const category = value as CategoryRow;
+  if (typeof category.name !== 'string' || !category.name.trim()) return null;
+  if (category.type !== 'Income' && category.type !== 'Expense') return null;
+  return { name: category.name.trim(), type: category.type };
+}
+
 export function buildBackup(settings: Record<string, unknown>) {
   const read = (key: string) => {
-    const stored = localStorage.getItem(key);
+    const stored = getItem(key);
     return stored ? JSON.parse(stored) as unknown : null;
   };
   const file: BackupFile = {
@@ -153,12 +189,14 @@ export function buildBackup(settings: Record<string, unknown>) {
     exportedAt: new Date().toISOString(),
     transactions: [],
     funds: [],
+    categories: [],
     people: [],
     settings,
     recovery: readRecoveryHash() || null
   };
   const transactions = read(TX_KEY);
   const funds = read(FUNDS_KEY);
+  const categories = read(CATEGORIES_KEY);
   const people = read(USERS_KEY);
   if (!Array.isArray(transactions) || !Array.isArray(funds) || !Array.isArray(people)) return null;
   const cleanTransactions = transactions.map(cleanTx);
@@ -166,6 +204,10 @@ export function buildBackup(settings: Record<string, unknown>) {
   if (cleanTransactions.some(row => !row) || cleanFunds.some(row => !row) || people.some(person => !validUser(person))) return null;
   file.transactions = cleanTransactions as LedgerRow[];
   file.funds = cleanFunds as FundRow[];
+  if (Array.isArray(categories)) {
+    const cleanCategories = categories.map(cleanCategory);
+    if (!cleanCategories.some(row => !row)) file.categories = cleanCategories as CategoryRow[];
+  }
   file.people = people.filter(validUser);
   if (!file.people.some(person => person.role === 'admin')) return null;
   return file;
@@ -183,12 +225,17 @@ export function parseBackup(value: unknown): BackupFile | null {
   if (transactions.some(row => !row) || funds.some(row => !row) || file.people.some(person => !validUser(person))) return null;
   const people = file.people.filter(validUser);
   if (!people.some(person => person.role === 'admin')) return null;
+  const categories = Array.isArray(file.categories)
+    ? file.categories.map(cleanCategory)
+    : [];
+  if (categories.some(row => !row) && Array.isArray(file.categories) && file.categories.length > 0) return null;
   return {
     app: 'mosque-accountant',
     version: 1,
     exportedAt: typeof file.exportedAt === 'string' ? file.exportedAt : new Date().toISOString(),
     transactions: transactions as LedgerRow[],
     funds: funds as FundRow[],
+    categories: categories.length ? categories as CategoryRow[] : undefined,
     people,
     settings: file.settings as Record<string, unknown>,
     recovery: file.recovery
@@ -196,10 +243,63 @@ export function parseBackup(value: unknown): BackupFile | null {
 }
 
 export function writeBackup(file: BackupFile) {
-  localStorage.setItem(TX_KEY, JSON.stringify(file.transactions));
-  localStorage.setItem(FUNDS_KEY, JSON.stringify(file.funds));
-  localStorage.setItem(USERS_KEY, JSON.stringify(file.people));
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(file.settings));
-  if (file.recovery) localStorage.setItem(RECOVERY_KEY, JSON.stringify({ hash: file.recovery }));
-  else localStorage.removeItem(RECOVERY_KEY);
+  setItem(TX_KEY, JSON.stringify(file.transactions));
+  setItem(FUNDS_KEY, JSON.stringify(file.funds));
+  if (file.categories?.length) setItem(CATEGORIES_KEY, JSON.stringify(file.categories));
+  setItem(USERS_KEY, JSON.stringify(file.people));
+  setItem(SETTINGS_KEY, JSON.stringify(file.settings));
+  if (file.recovery) setItem(RECOVERY_KEY, JSON.stringify({ hash: file.recovery }));
+  else removeItem(RECOVERY_KEY);
+}
+
+export function isEncryptedBackup(value: unknown): value is EncryptedBackupFile {
+  if (!value || typeof value !== 'object') return false;
+  const file = value as EncryptedBackupFile;
+  return file.app === 'mosque-accountant'
+    && file.format === 'encrypted'
+    && file.version === 1
+    && typeof file.exportedAt === 'string'
+    && Number.isInteger(file.iterations)
+    && file.iterations >= 10_000
+    && file.iterations <= 2_000_000
+    && typeof file.salt === 'string'
+    && typeof file.iv === 'string'
+    && typeof file.ciphertext === 'string';
+}
+
+async function backupAesKey(password: string, salt: Uint8Array, iterations: number, usages: KeyUsage[]) {
+  const raw = await pbkdf2(password, salt, iterations);
+  return crypto.subtle.importKey('raw', raw as BufferSource, 'AES-GCM', false, usages);
+}
+
+export async function encryptBackup(file: BackupFile, password: string): Promise<EncryptedBackupFile> {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await backupAesKey(password, salt, BACKUP_KDF_ITERS, ['encrypt']);
+  const plain = new TextEncoder().encode(JSON.stringify(file));
+  const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain));
+  return {
+    app: 'mosque-accountant',
+    format: 'encrypted',
+    version: 1,
+    exportedAt: file.exportedAt,
+    iterations: BACKUP_KDF_ITERS,
+    salt: bytesToB64(salt),
+    iv: bytesToB64(iv),
+    ciphertext: bytesToB64(sealed)
+  };
+}
+
+export async function decryptBackup(envelope: EncryptedBackupFile, password: string): Promise<BackupFile | null> {
+  try {
+    const salt = b64ToBytes(envelope.salt);
+    const iv = b64ToBytes(envelope.iv);
+    const cipher = b64ToBytes(envelope.ciphertext);
+    if (salt.length < 8 || iv.length !== 12 || cipher.length < 16) return null;
+    const key = await backupAesKey(password, salt, envelope.iterations, ['decrypt']);
+    const plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, cipher));
+    return parseBackup(JSON.parse(new TextDecoder().decode(plain)) as unknown);
+  } catch {
+    return null;
+  }
 }

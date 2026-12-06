@@ -2,18 +2,21 @@
 
 Desktop bookkeeping for one mosque on one computer. Electron, React, TypeScript, Vite, and Fluent UI.
 
-The books, funds, people, and settings stay in browser storage on that computer. A backup file is the copy you keep somewhere else.
+On the desktop app, books, funds, people, and settings live in an encrypted file under the app’s user data folder. Browser preview still uses local storage. A backup file is the copy you keep somewhere else (plain JSON or password-protected).
 
 ## Features
 
 - Overview of income, expenses, net balance, and recent entries
-- Transactions and funds, including edit and CSV or Excel import
+- Transactions and funds, including edit, void (with audit), and CSV or Excel import
+- Empty books by default; optional sample data in Settings
 - Sample workbook at `public/sample-import.xlsx`
-- Reports with a chart you can open and print
+- Reports with a chart you can open and print (day through year)
 - English, Arabic, and Somali. Arabic uses a right-to-left layout
-- Admin and member sign-in, with a record of who saved or updated an entry
-- Backup and restore of the books, funds, people, and settings
-- 30-day trial, then an extension code from support
+- Admin and member roles (RBAC); who saved or updated an entry is recorded
+- Encrypted on-disk store (AES-GCM, OS-wrapped key on Windows)
+- Backup and restore: plain JSON or password-protected, with reminders
+- 30-day soft trial, then an offline extension code from support
+- Update notice when a newer installer is published
 
 ## Run
 
@@ -73,15 +76,27 @@ That installer copies Mosque Accountant into the chosen folder and can add Deskt
 
 ## Sign-in
 
-The first sign-in creates the admin for this computer. The app shows an Install ID and a recovery key once, and saves both in the Documents folder as `Mosque-Accountant-recovery.txt`. The screen shows the full path. Email both to kamaaloos@gmail.com before continuing. Support stores them on the developer computer. The recovery key is not shown again. If that file is missing, the next admin sign-in creates a new key and saves it again.
+The first sign-in creates the admin for this computer. The app shows an Install ID and a recovery key once. Copy the key and email it with the Install ID to kamaaloos@gmail.com before continuing. Support stores them on the developer computer. A Documents note is optional and is wiped after you continue if you saved one. The recovery key is not shown again.
 
-An admin saved before recovery existed is shown a key the next time they sign in. Email that key with the Install ID the same way. Until that is done, a forgotten password cannot be reset.
+Passwords must be at least 8 characters. If the admin password is forgotten, choose **Forgot admin password? Contact support**, enter the recovery key from support, then sign in with the one-time temporary password shown on screen and set a new password.
 
-If the admin password is forgotten, choose **Forgot admin password? Contact support** on the sign-in screen and email the Install ID. Support replies with the recovery key. After a reset, sign in as `admin` / `admin123` and set a new password.
+## Code signing (optional)
+
+Authenticode signing reduces SmartScreen warnings. With a Windows code-signing certificate (`.pfx`), set these before `npm run pack:win` or `npm run ship`:
+
+```bash
+# PowerShell
+$env:CSC_LINK = "C:\path\to\certificate.pfx"
+$env:CSC_KEY_PASSWORD = "your-pfx-password"
+```
+
+`electron-builder` picks those up automatically. Without them, builds stay unsigned.
 
 ## License
 
 A new install runs for 30 days. With a week or less left, or after the trial ends, email the Install ID to kamaaloos@gmail.com. Paste the extension code from support into **Enter extension code**. The books stay closed when the trial has ended until a code is applied.
+
+This is a **soft / honor-system** entitlement: codes are checked on the computer only. It is not DRM. Do not treat the client secret as revenue protection.
 
 ## Support registry
 
@@ -101,6 +116,6 @@ There you can save an Install ID with its recovery key, look up a key, and issue
 
 ## Data
 
-Backup and restore are on the admin Settings page. The backup includes sign-in data, so keep the file private. Restore replaces everything on this computer and asks before it does.
+New installs start with empty books (default funds and categories only). Admins can load sample transactions from Settings. Backup and restore are on the admin Settings page — choose readable JSON or a password-protected file. Restore replaces everything on this computer and asks before it does.
 
 This is mosque bookkeeping for a single computer, not certified accounting software. The CSV and Excel export is a ledger export, not an audited financial statement.

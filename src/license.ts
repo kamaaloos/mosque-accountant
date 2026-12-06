@@ -1,6 +1,9 @@
+import { getItem, setItem } from './store';
+
 const INSTALL_KEY = 'mosque-accountant-install';
 const TRIAL_DAYS = 30;
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+/** Soft trial only — anyone who unpacks the app can forge codes. Not DRM. */
 const LICENSE_SECRET = 'MayleSoft Mosque Accountant license v1';
 
 export type InstallRecord = { id: string; installedAt: string; expiresAt: string };
@@ -48,7 +51,7 @@ function validDate(value: string) {
 
 function readStored(): InstallRecord | null {
   try {
-    const stored = localStorage.getItem(INSTALL_KEY);
+    const stored = getItem(INSTALL_KEY);
     if (!stored) return null;
     const parsed = JSON.parse(stored) as InstallRecord;
     const id = normalizeInstallId(parsed?.id ?? '');
@@ -62,7 +65,7 @@ export function readInstall(): InstallRecord {
   if (existing) return existing;
   const today = localToday();
   const record = { id: makeInstallId(), installedAt: today, expiresAt: addDays(today, TRIAL_DAYS) };
-  localStorage.setItem(INSTALL_KEY, JSON.stringify(record));
+  setItem(INSTALL_KEY, JSON.stringify(record));
   return record;
 }
 
@@ -79,7 +82,7 @@ export function trialSpan(record: InstallRecord) {
 }
 
 function writeInstall(record: InstallRecord) {
-  localStorage.setItem(INSTALL_KEY, JSON.stringify(record));
+  setItem(INSTALL_KEY, JSON.stringify(record));
   window.dispatchEvent(new Event('mosque-license'));
 }
 

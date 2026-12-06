@@ -120,6 +120,16 @@ async function main() {
     store: "MayleSoft Vercel Blob",
   };
 
+  const feedKey = `downloads/${productSlug}/latest.json`;
+  const feedBlob = await put(feedKey, JSON.stringify(config, null, 2) + "\n", {
+    access: "public",
+    token,
+    addRandomSuffix: false,
+    allowOverwrite: true,
+    contentType: "application/json",
+    cacheControlMaxAge: 60,
+  });
+
   fs.mkdirSync(path.dirname(configPath), { recursive: true });
   fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + "\n", "utf8");
 
@@ -142,6 +152,7 @@ async function main() {
   console.log(`  Blob path:    ${blobKey}`);
   console.log(`  Public URL:   ${blob.url}`);
   console.log(`  Download URL: ${downloadUrl}`);
+  console.log(`  Update feed:  ${feedBlob.url}`);
   console.log(`  Config:       landing/download-config.json`);
   console.log("  Note: redeploy the landing folder so the site shows this version.");
 }

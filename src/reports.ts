@@ -1,6 +1,6 @@
 import { digits, formatDate, monthName, phrase, quarterLabel, textOf, type Locale } from './i18n';
 
-export type ReportGrain = 'week' | 'month' | 'quarter' | 'year' | 'ytd' | 'custom' | 'all';
+export type ReportGrain = 'day' | 'week' | 'month' | 'quarter' | 'year' | 'ytd' | 'custom' | 'all';
 
 export type LedgerEntry = { date: string; type: 'Income' | 'Expense'; category: string; amount: number };
 
@@ -101,6 +101,15 @@ function boundsFor(grain: ReportGrain, anchor: string, customStart: string, cust
     };
   }
   const { y, m } = parseDate(anchor);
+  if (grain === 'day') {
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(anchor) ? anchor : today;
+    return {
+      label: formatLong(day, locale),
+      start: day,
+      end: day,
+      groups: [{ id: 'day', title: phrase(locale, 'report.byDay'), header: phrase(locale, 'report.day'), buckets: [{ label: formatDate(day, locale, 'weekday'), start: day, end: day }] }]
+    };
+  }
   if (grain === 'week') {
     const start = startOfWeek(anchor);
     const end = addDays(start, 6);
