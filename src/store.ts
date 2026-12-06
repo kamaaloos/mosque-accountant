@@ -69,7 +69,8 @@ export async function initStore(): Promise<void> {
     const local = readLocalFallback();
     cache = { ...local, ...fromDisk };
     const migrated = Object.keys(fromDisk).length === 0 && Object.keys(local).length > 0;
-    if (migrated || Object.keys(cache).length > 0) await api.saveStore(cache);
+    // Only write when we have something to persist. Never push an empty map after a failed load.
+    if (Object.keys(cache).length > 0) await api.saveStore(cache);
     if (migrated) {
       try {
         for (const key of Object.keys(local)) localStorage.removeItem(key);

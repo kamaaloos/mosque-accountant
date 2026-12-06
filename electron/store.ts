@@ -5,7 +5,9 @@ import path from 'node:path';
 
 const DIR_NAME = 'mosque-data';
 const KEY_FILE = 'store.key';
+const KEY_BAK = 'store.key.bak';
 const DATA_FILE = 'store.enc';
+const DATA_BAK = 'store.enc.bak';
 /** Key file prefix when the AES key is wrapped with OS DPAPI / safeStorage. */
 const KEY_WRAP = 'safe1:';
 
@@ -17,26 +19,33 @@ function keyPath() {
   return path.join(dataDir(), KEY_FILE);
 }
 
+function keyBakPath() {
+  return path.join(dataDir(), KEY_BAK);
+}
+
 function dataPath() {
   return path.join(dataDir(), DATA_FILE);
 }
 
-async function writeKey(key: Buffer) {
-  if (safeStorage.isEncryptionAvailable()) {
-    const sealed = safeStorage.encryptString(key.toString('base64'));
-    await fs.writeFile(keyPath(), `${KEY_WRAP}${sealed.toString('base64')}`, 'utf8');
-    return;
-  }
-  await fs.writeFile(keyPath(), key);
+function dataBakPath() {
+  return path.join(dataDir(), DATA_BAK);
 }
 
-async function ensureKey(): Promise<Buffer> {
-  const dir = dataDir();
-  await fs.mkdir(dir, { recursive: true });
+async function writeWrappedKey(key: Buffer) {
+  if (!safeStorage.isEncryptionAvailable()) {
+    await fs.writeFile(keyPath(), key);
+    return;
+  }
+  const sealed = safeStorage.encryptString(key.toString('base64'));
+  await fs.writeFile(keyPath(), `${KEY_WRAP}${sealed.toString('base64')}`, 'utf8');
+}
+
+async function readKeyFile(): Promise<Buffer> {
   const file = keyPath();
   if (!existsSync(file)) {
     const key = randomBytes(32);
-    await writeKey(key);
+    await fs.mkdir(dataDir(), { recursive: true });
+    await writeWrappedKey(key);
     return key;
   }
 
@@ -49,13 +58,25 @@ async function ensureKey(): Promise<Buffer> {
     return Buffer.from(safeStorage.decryptString(sealed), 'base64');
   }
 
-  // Legacy plaintext 32-byte key — wrap with DPAPI when possible.
-  if (raw.length === 32) {
-    if (safeStorage.isEncryptionAvailable()) await writeKey(raw);
-    return raw;
+  if (raw.length === 32) return raw;
+
+  if (existsSync(keyBakPath())) {
+    const bak = await fs.readFile(keyBakPath());
+    if (bak.length === 32) return bak;
   }
 
   throw new Error('unrecognized store key file');
+}
+
+/** Wrap a legacy plaintext key only after we know it decrypts the store. */
+async function sealLegacyKeyIfNeeded(key: Buffer, wasLegacyPlain: boolean) {
+  if (!wasLegacyPlain || !safeStorage.isEncryptionAvailable()) return;
+  try {
+    if (!existsSync(keyBakPath())) await fs.copyFile(keyPath(), keyBakPath());
+    await writeWrappedKey(key);
+  } catch {
+    /* keep plaintext key if wrapping fails */
+  }
 }
 
 function encrypt(key: Buffer, plaintext: string) {
@@ -77,29 +98,65 @@ function decrypt(key: Buffer, payload: string) {
   return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
 }
 
+function parseStoreJson(json: string): Record<string, string> {
+  const parsed = JSON.parse(json) as unknown;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+    if (typeof k === 'string' && typeof v === 'string') out[k] = v;
+  }
+  return out;
+}
+
 export async function loadEncryptedStore(): Promise<Record<string, string>> {
   const file = dataPath();
   if (!existsSync(file)) return {};
+
+  const payload = (await fs.readFile(file, 'utf8')).trim();
+  if (!payload) return {};
+
   try {
-    const key = await ensureKey();
-    const payload = await fs.readFile(file, 'utf8');
-    const json = decrypt(key, payload.trim());
-    const parsed = JSON.parse(json) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    const out: Record<string, string> = {};
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof k === 'string' && typeof v === 'string') out[k] = v;
-    }
+    const keyFile = keyPath();
+    const before = existsSync(keyFile) ? await fs.readFile(keyFile) : null;
+    const wasLegacyPlain = Boolean(before && before.length === 32 && !before.toString('utf8').startsWith(KEY_WRAP));
+    const key = await readKeyFile();
+    const json = decrypt(key, payload);
+    const out = parseStoreJson(json);
+    await sealLegacyKeyIfNeeded(key, wasLegacyPlain);
     return out;
-  } catch {
+  } catch (err) {
+    // Never pretend a corrupt/unreadable store is empty — that invited overwriting real books.
+    console.error('[mosque-store] failed to load encrypted store; leaving file untouched', err);
+    try {
+      if (existsSync(dataBakPath())) {
+        const bakPayload = (await fs.readFile(dataBakPath(), 'utf8')).trim();
+        const key = await readKeyFile();
+        return parseStoreJson(decrypt(key, bakPayload));
+      }
+    } catch (bakErr) {
+      console.error('[mosque-store] backup restore also failed', bakErr);
+    }
     return {};
   }
 }
 
 export async function saveEncryptedStore(data: Record<string, string>) {
-  const key = await ensureKey();
-  const payload = encrypt(key, JSON.stringify(data));
   await fs.mkdir(dataDir(), { recursive: true });
+  const key = await readKeyFile();
+
+  // Refuse to clobber a non-empty on-disk store with an empty in-memory map.
+  if (Object.keys(data).length === 0 && existsSync(dataPath())) {
+    const existing = await fs.readFile(dataPath(), 'utf8');
+    if (existing.trim().length > 0) {
+      console.error('[mosque-store] refused to overwrite non-empty store with empty data');
+      return;
+    }
+  }
+
+  const payload = encrypt(key, JSON.stringify(data));
+  if (existsSync(dataPath())) {
+    try { await fs.copyFile(dataPath(), dataBakPath()); } catch { /* best effort */ }
+  }
   const temp = `${dataPath()}.tmp`;
   await fs.writeFile(temp, payload, 'utf8');
   await fs.rename(temp, dataPath());
