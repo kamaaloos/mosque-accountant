@@ -1,6 +1,6 @@
 {
   "name": "mosque-accountant",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "private": true,
   "description": "Mosque bookkeeping desktop app built with Electron, React, and Fluent UI",
   "author": "MayleSoft",
