@@ -1,10 +1,11 @@
 (() => {
-  const LOCAL_INSTALLER_PATH = 'downloads/MayleSoft-MosqueAccountant-Installer-1.0.5.exe';
-  const DEFAULT_BLOB_URL =
-    'https://ndlusjtskjlzjn0c.public.blob.vercel-storage.com/downloads/mosque-accountant/MayleSoft-MosqueAccountant-Installer-1.0.5.exe';
-  const DEFAULT_BLOB_DOWNLOAD = `${DEFAULT_BLOB_URL}?download=1`;
-  const DEFAULT_NAME = 'MayleSoft-MosqueAccountant-Installer-1.0.5.exe';
-  const DEFAULT_VERSION = '1.0.5';
+  const LOCAL_INSTALLER_PATH = 'downloads/MayleSoft-MosqueAccountant-Installer-1.0.6.exe';
+  const DEFAULT_DOWNLOAD_URL =
+    'https://github.com/kamaaloos/mosque-accountant/releases/download/v1.0.6/MayleSoft-MosqueAccountant-Installer-1.0.6.exe';
+  const DEFAULT_FALLBACK_URL =
+    'https://ndlusjtskjlzjn0c.public.blob.vercel-storage.com/downloads/mosque-accountant/MayleSoft-MosqueAccountant-Installer-1.0.6.exe';
+  const DEFAULT_NAME = 'MayleSoft-MosqueAccountant-Installer-1.0.6.exe';
+  const DEFAULT_VERSION = '1.0.6';
 
   const header = document.querySelector('.site-header');
   const nav = document.querySelector('#site-nav');
@@ -15,11 +16,14 @@
   const metaEls = document.querySelectorAll('[data-download-meta]');
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+  const isRemoteHref = (value) => /^https?:\/\//i.test(value || '');
+
   let installer = {
     version: DEFAULT_VERSION,
     fileName: DEFAULT_NAME,
-    href: DEFAULT_BLOB_DOWNLOAD,
-    viaBlob: true
+    href: DEFAULT_DOWNLOAD_URL,
+    fallbackHref: DEFAULT_FALLBACK_URL,
+    viaRemote: true
   };
 
   const i18n = () => window.MOSQUE_I18N;
@@ -35,7 +39,7 @@
   const applyDownloadLinks = (enabled) => {
     downloadLinks.forEach((link) => {
       link.setAttribute('href', installer.href);
-      if (installer.viaBlob) {
+      if (installer.viaRemote) {
         link.removeAttribute('download');
         link.setAttribute('rel', 'noopener');
       } else {
@@ -65,16 +69,17 @@
       if (!res.ok) return;
       const cfg = await res.json();
       const remote = (cfg.downloadUrl || cfg.url || '').trim();
-      if (remote) {
+      const fallback = (cfg.fallbackUrl || '').trim();
+      if (remote || fallback) {
         installer = {
           version: String(cfg.version || DEFAULT_VERSION),
           fileName: String(cfg.fileName || DEFAULT_NAME),
-          href: remote,
-          viaBlob: /blob\.vercel-storage\.com/i.test(remote)
+          href: remote || fallback || DEFAULT_DOWNLOAD_URL,
+          fallbackHref: fallback || DEFAULT_FALLBACK_URL,
+          viaRemote: true
         };
       }
-      // Empty url/downloadUrl on an old deploy: keep the Blob default so the button stays active.
-    } catch (_err) { /* keep Blob default */ }
+    } catch (_err) { /* keep defaults */ }
   };
 
   const verifyInstaller = async () => {
@@ -85,24 +90,28 @@
       node.textContent = installer.fileName;
     });
 
-    const remoteHref = /^https?:\/\//i.test(installer.href || '');
-    // Remote/Blob links stay clickable even if HEAD fails or the page is opened as a file.
-    if (installer.viaBlob || remoteHref) {
-      installer.viaBlob = installer.viaBlob || /blob\.vercel-storage\.com/i.test(installer.href);
+    const remoteHref = isRemoteHref(installer.href);
+    if (installer.viaRemote || remoteHref) {
+      installer.viaRemote = true;
       applyDownloadLinks(true);
       setStatus(tr('statusBlobOk', { file: installer.fileName, size: '' }), 'is-ok');
       if (location.protocol === 'file:') return;
-      try {
-        const probe = (installer.href || '').split('?')[0] || installer.href;
-        const head = await fetch(probe, { method: 'HEAD', mode: 'cors' });
-        if (!head.ok) setStatus(tr('statusBlobWarn'), 'is-warn');
-        else {
+      const candidates = [installer.href, installer.fallbackHref].filter(
+        (url, index, list) => url && isRemoteHref(url) && list.indexOf(url) === index
+      );
+      for (const candidate of candidates) {
+        try {
+          const probe = candidate.split('?')[0] || candidate;
+          const head = await fetch(probe, { method: 'HEAD', mode: 'cors' });
+          if (!head.ok) continue;
+          installer.href = candidate;
+          applyDownloadLinks(true);
           const size = formatSize(Number(head.headers.get('content-length')));
           setStatus(tr('statusBlobOk', { file: installer.fileName, size }), 'is-ok');
-        }
-      } catch (_err) {
-        setStatus(tr('statusBlobWarn'), 'is-warn');
+          return;
+        } catch (_err) { /* try fallback */ }
       }
+      setStatus(tr('statusBlobWarn'), 'is-warn');
       return;
     }
 

@@ -9,3 +9,4 @@ release/
 .env.local
 landing/.env.local
 landing/downloads/
+landing/latest.release.json

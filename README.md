@@ -43,15 +43,14 @@ cd landing
 npx --yes serve -l 4173 .
 ```
 
-Open [http://localhost:4173](http://localhost:4173). After `npm run ship`, upload the installer to the shared MayleSoft Blob store (product folder `downloads/mosque-accountant/`, so it does not overwrite NGO Fundraising):
+Open [http://localhost:4173](http://localhost:4173). After `npm run ship`, publish the installer to **GitHub Releases** (primary). Vercel Blob is tried as a fallback if `BLOB_READ_WRITE_TOKEN` still works:
 
 ```bash
-# .env.local with BLOB_READ_WRITE_TOKEN (see .env.example)
-npm install
+# .env.local with GITHUB_TOKEN (required) and optional BLOB_READ_WRITE_TOKEN — see .env.example
 npm run upload:installer
 ```
 
-That writes `landing/download-config.json`. Deploy the `landing` folder to Vercel when you are ready.
+That updates `landing/download-config.json` and release `latest.json`. Commit/push the landing changes and redeploy the `landing` folder to Vercel so the site shows the new version.
 
 ## Ship (Windows installer)
 

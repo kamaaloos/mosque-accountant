@@ -4,9 +4,11 @@ import path from 'node:path';
 import { encryptedStorePath, loadEncryptedStore, saveEncryptedStore } from './store';
 
 const HEX = /^#[0-9a-f]{6}$/i;
-const UPDATE_FEED_URL =
-  process.env.MOSQUE_UPDATE_FEED_URL ||
-  'https://ndlusjtskjlzjn0c.public.blob.vercel-storage.com/downloads/mosque-accountant/latest.json';
+const UPDATE_FEED_URLS = [
+  process.env.MOSQUE_UPDATE_FEED_URL,
+  'https://github.com/kamaaloos/mosque-accountant/releases/latest/download/latest.json',
+  'https://ndlusjtskjlzjn0c.public.blob.vercel-storage.com/downloads/mosque-accountant/latest.json'
+].filter((url): url is string => typeof url === 'string' && /^https:\/\//i.test(url.trim()));
 
 function parseSemver(value: string): [number, number, number] | null {
   const match = String(value).trim().match(/^(\d+)\.(\d+)\.(\d+)$/);
@@ -129,29 +131,35 @@ ipcMain.handle('check-update', async (event) => {
   if (event.sender.isDestroyed() || supportMode()) {
     return { available: false, current: app.getVersion() };
   }
-  try {
-    const res = await net.fetch(UPDATE_FEED_URL, { cache: 'no-store' });
-    if (!res.ok) return { available: false, current: app.getVersion() };
-    const cfg = (await res.json()) as {
-      version?: unknown;
-      downloadUrl?: unknown;
-      url?: unknown;
-      fileName?: unknown;
-    };
-    const version = typeof cfg.version === 'string' ? cfg.version.trim() : '';
-    const downloadUrl =
-      (typeof cfg.downloadUrl === 'string' && cfg.downloadUrl.trim()) ||
-      (typeof cfg.url === 'string' && cfg.url.trim()) ||
-      '';
-    const fileName = typeof cfg.fileName === 'string' ? cfg.fileName.trim() : '';
-    const current = app.getVersion();
-    if (!version || !downloadUrl || !/^https:\/\//i.test(downloadUrl) || !isNewerVersion(version, current)) {
-      return { available: false, current, version, downloadUrl, fileName };
+  const current = app.getVersion();
+  for (const feed of UPDATE_FEED_URLS) {
+    try {
+      const res = await net.fetch(feed, { cache: 'no-store' });
+      if (!res.ok) continue;
+      const cfg = (await res.json()) as {
+        version?: unknown;
+        downloadUrl?: unknown;
+        url?: unknown;
+        fallbackUrl?: unknown;
+        fileName?: unknown;
+      };
+      const version = typeof cfg.version === 'string' ? cfg.version.trim() : '';
+      const primary =
+        (typeof cfg.downloadUrl === 'string' && cfg.downloadUrl.trim()) ||
+        (typeof cfg.url === 'string' && cfg.url.trim()) ||
+        '';
+      const fallback = typeof cfg.fallbackUrl === 'string' ? cfg.fallbackUrl.trim() : '';
+      const downloadUrl = /^https:\/\//i.test(primary) ? primary : fallback;
+      const fileName = typeof cfg.fileName === 'string' ? cfg.fileName.trim() : '';
+      if (!version || !downloadUrl || !/^https:\/\//i.test(downloadUrl) || !isNewerVersion(version, current)) {
+        return { available: false, current, version, downloadUrl, fileName };
+      }
+      return { available: true, current, version, downloadUrl, fileName };
+    } catch {
+      /* try next feed */
     }
-    return { available: true, current, version, downloadUrl, fileName };
-  } catch {
-    return { available: false, current: app.getVersion() };
   }
+  return { available: false, current };
 });
 ipcMain.handle('open-external', async (event, url: unknown) => {
   if (event.sender.isDestroyed() || typeof url !== 'string' || !/^https:\/\//i.test(url)) return false;
