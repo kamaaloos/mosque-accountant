@@ -5,8 +5,11 @@
   "url": "https://github.com/kamaaloos/mosque-accountant/releases/download/v1.0.6/MayleSoft-MosqueAccountant-Installer-1.0.6.exe",
   "downloadUrl": "https://github.com/kamaaloos/mosque-accountant/releases/download/v1.0.6/MayleSoft-MosqueAccountant-Installer-1.0.6.exe",
   "feedUrl": "https://github.com/kamaaloos/mosque-accountant/releases/latest/download/latest.json",
-  "fallbackUrl": "https://ndlusjtskjlzjn0c.public.blob.vercel-storage.com/downloads/mosque-accountant/MayleSoft-MosqueAccountant-Installer-1.0.6.exe",
-  "uploadedAt": "2026-12-06T00:00:00.000Z",
+  "fallbackUrl": "",
+  "blobPath": "",
+  "uploadedAt": "2026-12-06T12:36:17.276Z",
   "store": "GitHub Releases",
-  "stores": ["GitHub Releases"]
+  "stores": [
+    "GitHub Releases"
+  ]
 }

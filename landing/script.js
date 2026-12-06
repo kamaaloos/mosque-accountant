@@ -3,7 +3,7 @@
   const DEFAULT_DOWNLOAD_URL =
     'https://github.com/kamaaloos/mosque-accountant/releases/download/v1.0.6/MayleSoft-MosqueAccountant-Installer-1.0.6.exe';
   const DEFAULT_FALLBACK_URL =
-    'https://ndlusjtskjlzjn0c.public.blob.vercel-storage.com/downloads/mosque-accountant/MayleSoft-MosqueAccountant-Installer-1.0.6.exe';
+    '';
   const DEFAULT_NAME = 'MayleSoft-MosqueAccountant-Installer-1.0.6.exe';
   const DEFAULT_VERSION = '1.0.6';
 

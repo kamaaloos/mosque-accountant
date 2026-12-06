@@ -15,7 +15,9 @@
  */
 
 const fs = require("fs");
+const https = require("https");
 const path = require("path");
+const { URL } = require("url");
 const { spawnSync } = require("child_process");
 
 const DEFAULT_REPO = "kamaaloos/mosque-accountant";
@@ -96,28 +98,72 @@ async function ensureRelease(repo, tag, version, token) {
   });
 }
 
-async function uploadAsset(repo, release, filePath, assetName, token) {
+async function deleteExistingAsset(repo, release, assetName, token) {
   const existing = (release.assets || []).find((asset) => asset.name === assetName);
   if (existing?.id) {
     await githubApi(`/repos/${repo}/releases/assets/${existing.id}`, { method: "DELETE", token });
   }
-  const uploadBase = String(release.upload_url || "").replace(/\{[^}]+\}$/, "");
-  const bytes = fs.readFileSync(filePath);
-  const res = await fetch(`${uploadBase}?name=${encodeURIComponent(assetName)}`, {
-    method: "POST",
-    headers: {
-      Accept: "application/vnd.github+json",
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/octet-stream",
-      "Content-Length": String(bytes.length),
-      "X-GitHub-Api-Version": "2022-11-28",
-      "User-Agent": "mosque-accountant-upload"
-    },
-    body: bytes
+}
+
+function uploadAssetStream(uploadUrl, filePath, assetName, token, size) {
+  return new Promise((resolve, reject) => {
+    const url = new URL(uploadUrl);
+    const req = https.request(
+      {
+        protocol: url.protocol,
+        hostname: url.hostname,
+        port: url.port || 443,
+        path: `${url.pathname}${url.search}`,
+        method: "POST",
+        headers: {
+          Accept: "application/vnd.github+json",
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/octet-stream",
+          "Content-Length": String(size),
+          "X-GitHub-Api-Version": "2022-11-28",
+          "User-Agent": "mosque-accountant-upload"
+        }
+      },
+      (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8");
+          if (res.statusCode >= 200 && res.statusCode < 300) {
+            try {
+              resolve(text ? JSON.parse(text) : null);
+            } catch (err) {
+              reject(err);
+            }
+            return;
+          }
+          reject(new Error(`GitHub asset upload ${assetName}: ${res.statusCode} ${text}`));
+        });
+      }
+    );
+    req.on("error", reject);
+    const stream = fs.createReadStream(filePath);
+    stream.on("error", reject);
+    stream.pipe(req);
   });
-  const text = await res.text();
-  if (!res.ok) throw new Error(`GitHub asset upload ${assetName}: ${res.status} ${text}`);
-  return text ? JSON.parse(text) : null;
+}
+
+async function uploadAsset(repo, release, filePath, assetName, token) {
+  await deleteExistingAsset(repo, release, assetName, token);
+  const uploadBase = String(release.upload_url || "").replace(/\{[^}]+\}$/, "");
+  const size = fs.statSync(filePath).size;
+  const sizeMb = (size / (1024 * 1024)).toFixed(1);
+  console.log(`  Uploading ${assetName} (${sizeMb} MB)…`);
+  // Stream the file — loading ~500MB+ into a Buffer crashes Node on Windows.
+  const asset = await uploadAssetStream(
+    `${uploadBase}?name=${encodeURIComponent(assetName)}`,
+    filePath,
+    assetName,
+    token,
+    size
+  );
+  console.log(`  Uploaded ${assetName}`);
+  return asset;
 }
 
 function publishWithGh(repo, tag, version, localPath, latestPath) {
@@ -156,15 +202,17 @@ async function publishGithub({ repo, version, fileName, localPath, latestPath, f
   fs.writeFileSync(latestPath, JSON.stringify(feedConfig, null, 2) + "\n", "utf8");
 
   const token = githubToken();
-  if (token) {
-    console.log(`Publishing GitHub Release ${tag} (API)…`);
+  if (hasGhCli()) {
+    if (token && !process.env.GH_TOKEN) process.env.GH_TOKEN = token;
+    console.log(`Publishing GitHub Release ${tag} (gh)…`);
+    publishWithGh(repo, tag, version, localPath, latestPath);
+  } else if (token) {
+    console.log(`Publishing GitHub Release ${tag} (API stream)…`);
     let release = await ensureRelease(repo, tag, version, token);
+    console.log(`  Release ready (id ${release.id})`);
     await uploadAsset(repo, release, localPath, fileName, token);
     release = await githubApi(`/repos/${repo}/releases/${release.id}`, { token });
     await uploadAsset(repo, release, latestPath, "latest.json", token);
-  } else if (hasGhCli()) {
-    console.log(`Publishing GitHub Release ${tag} (gh)…`);
-    publishWithGh(repo, tag, version, localPath, latestPath);
   } else {
     throw new Error(
       "Missing GitHub auth. Set GITHUB_TOKEN / GH_TOKEN in .env.local, or install GitHub CLI (`gh auth login`)."

@@ -132,9 +132,10 @@ ipcMain.handle('check-update', async (event) => {
     return { available: false, current: app.getVersion() };
   }
   const current = app.getVersion();
+  let best: { version: string; downloadUrl: string; fileName: string } | null = null;
   for (const feed of UPDATE_FEED_URLS) {
     try {
-      const res = await net.fetch(feed, { cache: 'no-store' });
+      const res = await net.fetch(feed, { cache: 'no-store', redirect: 'follow' });
       if (!res.ok) continue;
       const cfg = (await res.json()) as {
         version?: unknown;
@@ -151,15 +152,18 @@ ipcMain.handle('check-update', async (event) => {
       const fallback = typeof cfg.fallbackUrl === 'string' ? cfg.fallbackUrl.trim() : '';
       const downloadUrl = /^https:\/\//i.test(primary) ? primary : fallback;
       const fileName = typeof cfg.fileName === 'string' ? cfg.fileName.trim() : '';
-      if (!version || !downloadUrl || !/^https:\/\//i.test(downloadUrl) || !isNewerVersion(version, current)) {
-        return { available: false, current, version, downloadUrl, fileName };
+      if (!version || !downloadUrl || !/^https:\/\//i.test(downloadUrl) || !parseSemver(version)) continue;
+      if (!best || isNewerVersion(version, best.version)) {
+        best = { version, downloadUrl, fileName };
       }
-      return { available: true, current, version, downloadUrl, fileName };
     } catch {
       /* try next feed */
     }
   }
-  return { available: false, current };
+  if (!best || !isNewerVersion(best.version, current)) {
+    return { available: false, current, version: best?.version, downloadUrl: best?.downloadUrl, fileName: best?.fileName };
+  }
+  return { available: true, current, ...best };
 });
 ipcMain.handle('open-external', async (event, url: unknown) => {
   if (event.sender.isDestroyed() || typeof url !== 'string' || !/^https:\/\//i.test(url)) return false;
