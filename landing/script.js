@@ -1,11 +1,11 @@
 (() => {
-  const LOCAL_INSTALLER_PATH = 'downloads/MayleSoft-MosqueAccountant-Installer-1.0.6.exe';
+  const LOCAL_INSTALLER_PATH = 'downloads/MayleSoft-MosqueAccountant-Installer-1.0.8.exe';
   const DEFAULT_DOWNLOAD_URL =
-    'https://github.com/kamaaloos/mosque-accountant/releases/download/v1.0.6/MayleSoft-MosqueAccountant-Installer-1.0.6.exe';
+    'https://github.com/kamaaloos/mosque-accountant/releases/download/v1.0.8/MayleSoft-MosqueAccountant-Installer-1.0.8.exe';
   const DEFAULT_FALLBACK_URL =
     '';
-  const DEFAULT_NAME = 'MayleSoft-MosqueAccountant-Installer-1.0.6.exe';
-  const DEFAULT_VERSION = '1.0.6';
+  const DEFAULT_NAME = 'MayleSoft-MosqueAccountant-Installer-1.0.8.exe';
+  const DEFAULT_VERSION = '1.0.8';
 
   const header = document.querySelector('.site-header');
   const nav = document.querySelector('#site-nav');

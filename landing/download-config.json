@@ -1,13 +1,13 @@
 {
   "product": "mosque-accountant",
-  "version": "1.0.6",
-  "fileName": "MayleSoft-MosqueAccountant-Installer-1.0.6.exe",
-  "url": "https://github.com/kamaaloos/mosque-accountant/releases/download/v1.0.6/MayleSoft-MosqueAccountant-Installer-1.0.6.exe",
-  "downloadUrl": "https://github.com/kamaaloos/mosque-accountant/releases/download/v1.0.6/MayleSoft-MosqueAccountant-Installer-1.0.6.exe",
+  "version": "1.0.8",
+  "fileName": "MayleSoft-MosqueAccountant-Installer-1.0.8.exe",
+  "url": "https://github.com/kamaaloos/mosque-accountant/releases/download/v1.0.8/MayleSoft-MosqueAccountant-Installer-1.0.8.exe",
+  "downloadUrl": "https://github.com/kamaaloos/mosque-accountant/releases/download/v1.0.8/MayleSoft-MosqueAccountant-Installer-1.0.8.exe",
   "feedUrl": "https://github.com/kamaaloos/mosque-accountant/releases/latest/download/latest.json",
   "fallbackUrl": "",
   "blobPath": "",
-  "uploadedAt": "2026-12-06T12:36:17.276Z",
+  "uploadedAt": "2026-12-07T06:41:18.297Z",
   "store": "GitHub Releases",
   "stores": [
     "GitHub Releases"
