@@ -257,6 +257,11 @@ footer.status-bar{flex:0 0 32px;display:flex;align-items:center;justify-content:
 .categories-form>div{display:flex;flex-direction:column;gap:6px}
 .field-with-action{display:flex;flex-direction:column;gap:6px}
 .field-action-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
+.field-action-row > .fui-Select,
+.field-action-row .category-select{width:100%;min-width:0}
+.field-action-row .fui-Select__select{width:100%}
+.category-inline{display:flex;flex-direction:column;gap:8px}
+.category-inline-actions{display:flex;gap:8px;justify-content:flex-end}
 .people-notice{margin:10px 0 0;color:#1b7a54;font-size:13px}
 .profile-chip{display:flex;align-items:center;gap:10px;flex-shrink:0;margin-left:4px;padding:4px 14px 4px 4px;border:1px solid var(--border);border-radius:999px;background:#fff}
 .profile-copy{display:flex;flex-direction:column;line-height:1.15;min-width:0}
@@ -270,7 +275,7 @@ footer.status-bar{flex:0 0 32px;display:flex;align-items:center;justify-content:
 .fund-detail-tools .fund-back{margin:0}
 .fund-color-field input{width:72px;height:36px;padding:2px;border:1px solid var(--border);border-radius:8px;background:#fff;cursor:pointer}
 .fund-error{margin:0;color:#a14b3a;font-size:13px}
-@media(max-width:1200px){.people-form,.categories-form,.field-action-row{grid-template-columns:1fr}}
+@media(max-width:1200px){.people-form,.categories-form{grid-template-columns:1fr}}
 html,body,*{scrollbar-width:none}
 html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{width:0;height:0;display:none}
 .language-select{display:flex;flex-direction:column;gap:6px;margin-bottom:clamp(8px,1.4vh,16px);font-size:12px;font-weight:650;color:#3d4b5c}

@@ -160,8 +160,17 @@ ipcMain.handle('check-update', async (event) => {
       /* try next feed */
     }
   }
-  if (!best || !isNewerVersion(best.version, current)) {
-    return { available: false, current, version: best?.version, downloadUrl: best?.downloadUrl, fileName: best?.fileName };
+  if (!best) {
+    return { available: false, current };
+  }
+  if (!isNewerVersion(best.version, current)) {
+    return {
+      available: false,
+      current,
+      version: best.version,
+      downloadUrl: best.downloadUrl,
+      fileName: best.fileName
+    };
   }
   return { available: true, current, ...best };
 });
